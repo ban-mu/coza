@@ -1,0 +1,76 @@
+.bar {
+  height: @titlebar-height;
+  flex: 0 0 @titlebar-height;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 8px;
+  background: @bg-sidebar;
+  border-bottom: 1px solid @border;
+  -webkit-app-region: drag;
+  position: relative;
+  z-index: 20;
+}
+
+.left,
+.right {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  -webkit-app-region: no-drag;
+}
+
+.right {
+  align-self: stretch;
+}
+
+.iconBtn {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: @radius-xs;
+  color: @text-secondary;
+  transition: background 0.12s ease, color 0.12s ease;
+
+  &:hover:not(:disabled) {
+    background: @bg-hover;
+    color: @text-primary;
+  }
+
+  &:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+}
+
+.winBtn {
+  width: 46px;
+  height: @titlebar-height;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: @text-secondary;
+  transition: background 0.12s ease, color 0.12s ease;
+
+  &:hover {
+    background: @bg-hover;
+    color: @text-primary;
+  }
+
+  &.close:hover {
+    background: #d64545;
+    color: #fff;
+  }
+}
+
+.title {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 12.5px;
+  letter-spacing: 0.02em;
+  color: @text-tertiary;
+  pointer-events: none;
+}

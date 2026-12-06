@@ -1,0 +1,30 @@
+# electron-builder 打包配置（npm run dist 时使用）
+# 文档：https://www.electron.build/configuration/configuration
+
+appId: com.coast.desktop          # 应用唯一标识（影响注册表、卸载项）
+productName: Coast Desktop        # 安装后显示的应用名（窗口标题、开始菜单项）
+
+directories:
+  output: release                 # 打包产物输出目录
+
+# 打入安装包的文件：electron-vite 构建产物 + package.json
+files:
+  - out/**/*
+  - package.json
+
+win:
+  target:
+    - target: nsis                # Windows 安装包格式
+      arch:
+        - x64
+  # 未配置代码签名证书时，跳过 winCodeSign
+  # （其解压步骤需要创建符号链接，普通用户权限不足会报错）
+  signAndEditExecutable: false
+
+# NSIS 安装器行为
+nsis:
+  oneClick: false                 # 非一键安装，展示安装向导
+  allowToChangeInstallationDirectory: true  # 允许用户改安装目录
+  perMachine: false               # 仅当前用户安装（不需要管理员权限）
+  createDesktopShortcut: true     # 创建桌面快捷方式
+  shortcutName: Coast Desktop

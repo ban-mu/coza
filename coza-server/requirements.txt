@@ -1,0 +1,15 @@
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.32
+pydantic>=2.9
+pydantic-settings>=2.6
+python-jose[cryptography]>=3.3
+python-multipart>=0.0.12
+
+sqlalchemy[asyncio]>=2.0
+aiosqlite>=0.20
+
+langchain-core>=0.3
+langchain-openai>=0.2.14
+langchain-text-splitters>=0.3
+langchain-community>=0.3
+pypdf>=5.1

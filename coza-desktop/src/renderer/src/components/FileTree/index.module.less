@@ -1,0 +1,59 @@
+.tree {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-bottom: 4px;
+}
+
+.node {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding-right: 8px;
+  border-radius: @radius-xs;
+  color: @text-secondary;
+  font-size: 12.5px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+
+  &:hover {
+    background: @bg-hover;
+    color: @text-primary;
+  }
+}
+
+.name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dot {
+  width: 11px;
+  flex: 0 0 11px;
+}
+
+.open {
+  transform: rotate(0deg);
+  transition: transform 0.12s ease;
+}
+
+.closed {
+  transform: rotate(-90deg);
+  transition: transform 0.12s ease;
+}
+
+.more {
+  color: @text-tertiary;
+}
+
+.empty {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: @text-tertiary;
+  line-height: 1.6;
+}

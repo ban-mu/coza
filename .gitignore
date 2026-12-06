@@ -1,0 +1,27 @@
+# Local MySQL binaries, data and archives
+/mysql/
+/mysql-*/
+/mysql.zip
+/mysql-*.zip
+
+# Local runtimes, dependencies and build outputs
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+out/
+dist/
+release/
+.electron-cache/
+.electron-builder-cache/
+
+# Local credentials and runtime data
+.env
+.env.*
+!.env.example
+/coza-server/data/
+/logs/
+*.log
+.userdata/
+.shots/
+coast-demo.md

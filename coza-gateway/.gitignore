@@ -1,0 +1,15 @@
+node_modules/
+out/
+release/
+dist/
+.shots/
+.userdata/
+.electron-cache/
+.electron-builder-cache/
+coast-demo.md
+*.log
+
+# 本地环境变量（含数据库密码与厂商 API Key，禁止提交）
+.env
+.env.local
+.env.*.local

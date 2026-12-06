@@ -1,0 +1,233 @@
+.sidebar {
+  width: @sidebar-width;
+  flex: 0 0 @sidebar-width;
+  display: flex;
+  flex-direction: column;
+  background: @bg-sidebar;
+  border-right: 1px solid @border;
+  padding: 10px 10px 8px;
+  overflow: hidden;
+}
+
+.newBtn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: @radius-sm;
+  color: @text-primary;
+  font-weight: 500;
+  transition: background 0.12s ease;
+
+  &:hover {
+    background: @bg-hover;
+  }
+}
+
+.nav {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.navItem {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: @radius-sm;
+  color: @text-secondary;
+  transition: background 0.12s ease, color 0.12s ease;
+
+  &:hover {
+    background: @bg-hover;
+    color: @text-primary;
+  }
+
+  &.active {
+    background: @bg-active;
+    color: @text-primary;
+  }
+
+  &.disabled {
+    opacity: 0.45;
+    cursor: default;
+
+    &:hover {
+      background: transparent;
+      color: @text-secondary;
+    }
+  }
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 18px 4px 6px;
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  color: @text-tertiary;
+}
+
+.sectionBtn {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: @radius-xs;
+  color: @text-tertiary;
+
+  &:hover {
+    background: @bg-hover;
+    color: @text-primary;
+  }
+}
+
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0 -2px;
+  padding: 0 2px;
+}
+
+.projectList {
+  flex: 0 1 auto;
+  max-height: 148px;
+}
+
+.fileList {
+  flex: 0 1 auto;
+  max-height: 200px;
+  overflow-y: auto;
+  display: block;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: @radius-sm;
+  color: @text-secondary;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+
+  &:hover {
+    background: @bg-hover;
+    color: @text-primary;
+  }
+
+  &.active {
+    background: @bg-active;
+    color: @text-primary;
+  }
+}
+
+.itemText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.itemDelete {
+  opacity: 0;
+  color: @text-tertiary;
+
+  &:hover {
+    color: @danger;
+  }
+
+  .item:hover & {
+    opacity: 1;
+  }
+}
+
+.empty {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: @text-tertiary;
+  line-height: 1.6;
+}
+
+.footer {
+  border-top: 1px solid @border;
+  margin-top: 6px;
+  padding-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.user {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 6px;
+  border-radius: @radius-sm;
+
+  &:hover {
+    background: @bg-hover;
+  }
+}
+
+.avatar {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border-radius: 50%;
+  background: @brand-soft;
+  color: @brand;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.userName {
+  font-size: 12.5px;
+  color: @text-secondary;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.footerBtn {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: @radius-xs;
+  color: @text-tertiary;
+
+  &:hover {
+    background: @bg-hover;
+    color: @text-primary;
+  }
+}
+
+.logoutBtn {
+  width: auto;
+  padding: 0 5px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}

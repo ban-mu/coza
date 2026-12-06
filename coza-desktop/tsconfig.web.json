@@ -1,0 +1,29 @@
+// 渲染进程（React）侧的 TypeScript 配置
+// 覆盖范围：src/renderer/src、src/shared、src/preload 的类型声明
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"], // 渲染进程有 DOM
+    "jsx": "react-jsx",                       // React 19 新 JSX 转换（无需 import React）
+    "strict": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "allowImportingTsExtensions": true,       // 允许 import 时带 .ts 后缀
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "types": ["vite/client"],                 // Vite 的客户端类型（import.meta.env 等）
+    "baseUrl": ".",
+    "paths": {
+      "@shared/*": ["src/shared/*"],
+      "@/*": ["src/renderer/src/*"]           // 渲染进程源码别名
+    }
+  },
+  "include": [
+    "src/renderer/src/**/*",
+    "src/shared/**/*",
+    "src/preload/**/*.d.ts"
+  ]
+}

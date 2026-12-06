@@ -1,0 +1,10 @@
+node_modules/
+out/
+release/
+dist/
+.shots/
+.userdata/
+.electron-cache/
+.electron-builder-cache/
+coast-demo.md
+*.log

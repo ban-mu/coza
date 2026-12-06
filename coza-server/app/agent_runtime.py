@@ -1,0 +1,455 @@
+"""企业版 Agent 运行时：服务端持有循环与消息拼接，客户端只执行本地工具。
+
+每次 HTTP 请求只推进到“完成 / 需要客户端工具 / 失败”之一，状态全部落库。
+因此服务端不保存挂起的生成器，重启后仍能按 run_id 继续。
+"""
+
+import asyncio
+import json
+import time
+from typing import Any, AsyncIterator
+
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.tools import StructuredTool
+from sqlalchemy import func, select
+
+from . import rag
+from .agent import SYSTEM_PROMPT, TOOLS, _run_tool
+from .config import settings
+from .db import (
+    AgentMessage,
+    AgentRun,
+    AgentSession,
+    AgentToolCall,
+    SessionLocal,
+    new_id,
+    now,
+)
+from .llm import MetricsCollector, _chunk_text, _chunk_usage, build_model, has_llm
+
+
+# ---------------------------------------------------------------- 客户端工具声明
+# 这些工具只在服务端“声明”给模型，真正执行发生在桌面端主进程。
+def _list_workspace_dir(path: str = "", depth: int = 2) -> str:
+    """列出用户本地工作区的目录结构。path 为相对工作区根目录的路径，空串表示根目录；depth 为递归深度(1-3)。"""
+    return "由客户端执行"
+
+
+def _read_workspace_file(path: str, start_line: int = 1, end_line: int = 400) -> str:
+    """读取用户本地工作区内某个文本文件的内容。path 为相对路径；start_line/end_line 为行号区间(含端点)，单次最多 400 行。"""
+    return "由客户端执行"
+
+
+def _search_workspace(query: str, path: str = "", max_results: int = 20) -> str:
+    """在用户本地工作区内按关键词搜索文件内容，返回文件路径、行号与所在行。path 可限定子目录，max_results 限制命中条数(1-50)。"""
+    return "由客户端执行"
+
+
+CLIENT_TOOLS = [
+    StructuredTool.from_function(_list_workspace_dir, name="list_workspace_dir"),
+    StructuredTool.from_function(_read_workspace_file, name="read_workspace_file"),
+    StructuredTool.from_function(_search_workspace, name="search_workspace"),
+]
+CLIENT_TOOL_NAMES = {tool.name for tool in CLIENT_TOOLS}
+ALL_TOOLS = [*TOOLS, *CLIENT_TOOLS]
+
+MAX_TOOL_RESULT_CHARS = 16_000
+
+
+# ---------------------------------------------------------------- 消息序列化
+def _content_str(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    return json.dumps(content, ensure_ascii=False)
+
+
+def serialize_message(message: Any) -> dict[str, Any]:
+    if isinstance(message, HumanMessage):
+        return {"kind": "human", "content": _content_str(message.content)}
+    if isinstance(message, ToolMessage):
+        return {
+            "kind": "tool",
+            "content": _content_str(message.content),
+            "tool_call_id": message.tool_call_id,
+            "name": message.name,
+        }
+    if isinstance(message, AIMessage):
+        return {
+            "kind": "ai",
+            "content": _content_str(message.content),
+            "tool_calls": list(getattr(message, "tool_calls", []) or []),
+        }
+    return {"kind": "system", "content": _content_str(message.content)}
+
+
+def deserialize_message(data: dict[str, Any]) -> Any:
+    kind = data.get("kind")
+    content = data.get("content") or ""
+    if kind == "human":
+        return HumanMessage(content=content)
+    if kind == "tool":
+        return ToolMessage(
+            content=content,
+            tool_call_id=data.get("tool_call_id") or "",
+            name=data.get("name"),
+        )
+    if kind == "ai":
+        return AIMessage(content=content, tool_calls=data.get("tool_calls") or [])
+    return SystemMessage(content=content)
+
+
+# ---------------------------------------------------------------- 持久化操作
+async def create_session(username: str, title: str = "新会话") -> AgentSession:
+    session = AgentSession(id=new_id(), username=username, title=title, created_at=now(), updated_at=now())
+    async with SessionLocal() as db:
+        db.add(session)
+        await db.commit()
+    return session
+
+
+async def list_sessions(username: str) -> list[AgentSession]:
+    async with SessionLocal() as db:
+        rows = await db.execute(
+            select(AgentSession)
+            .where(AgentSession.username == username)
+            .order_by(AgentSession.updated_at.desc())
+            .limit(100)
+        )
+        return list(rows.scalars())
+
+
+async def get_session(session_id: str, username: str) -> AgentSession | None:
+    async with SessionLocal() as db:
+        session = await db.get(AgentSession, session_id)
+        if session is None or session.username != username:
+            return None
+        return session
+
+
+async def get_session_messages(session_id: str) -> list[AgentMessage]:
+    async with SessionLocal() as db:
+        rows = await db.execute(
+            select(AgentMessage)
+            .where(AgentMessage.session_id == session_id)
+            .order_by(AgentMessage.seq.asc())
+        )
+        return list(rows.scalars())
+
+
+async def append_message(session_id: str, message: Any) -> None:
+    data = serialize_message(message)
+    async with SessionLocal() as db:
+        seq = await db.scalar(
+            select(func.max(AgentMessage.seq)).where(AgentMessage.session_id == session_id)
+        )
+        db.add(
+            AgentMessage(
+                session_id=session_id,
+                seq=(seq or 0) + 1,
+                kind=data["kind"],
+                content=data.get("content") or "",
+                payload=json.dumps(data, ensure_ascii=False),
+                created_at=now(),
+            )
+        )
+        session = await db.get(AgentSession, session_id)
+        if session is not None:
+            session.updated_at = now()
+        await db.commit()
+
+
+async def get_run(run_id: str) -> AgentRun | None:
+    async with SessionLocal() as db:
+        return await db.get(AgentRun, run_id)
+
+
+async def _update_run(run_id: str, **fields: Any) -> None:
+    async with SessionLocal() as db:
+        run = await db.get(AgentRun, run_id)
+        if run is None:
+            return
+        for key, value in fields.items():
+            setattr(run, key, value)
+        run.updated_at = now()
+        await db.commit()
+
+
+async def pending_client_calls(run_id: str) -> list[AgentToolCall]:
+    async with SessionLocal() as db:
+        rows = await db.execute(
+            select(AgentToolCall).where(
+                AgentToolCall.run_id == run_id,
+                AgentToolCall.source == "client",
+                AgentToolCall.status == "pending",
+            )
+        )
+        return list(rows.scalars())
+
+
+async def start_run(
+    session: AgentSession,
+    username: str,
+    message: str,
+    use_rag: bool = True,
+    memory: str = "",
+    max_steps: int | None = None,
+) -> AgentRun:
+    async with SessionLocal() as db:
+        active = await db.execute(
+            select(AgentRun).where(
+                AgentRun.session_id == session.id,
+                AgentRun.status.in_(["running", "awaiting_tool"]),
+            )
+        )
+        if active.scalars().first() is not None:
+            raise ValueError("该会话已有进行中的运行，请先完成或取消")
+
+    run = AgentRun(
+        id=new_id(),
+        session_id=session.id,
+        username=username,
+        status="running",
+        step=0,
+        max_steps=max_steps or settings.agent_max_steps,
+        use_rag=1 if use_rag else 0,
+        memory=memory[:4000],
+        created_at=now(),
+        updated_at=now(),
+    )
+    async with SessionLocal() as db:
+        db.add(run)
+        stored = await db.get(AgentSession, session.id)
+        if stored is not None:
+            if stored.title == "新会话":
+                stored.title = message.strip().replace("\n", " ")[:24] or stored.title
+            stored.updated_at = now()
+        await db.commit()
+    await append_message(session.id, HumanMessage(content=message))
+    return run
+
+
+async def cancel_run(run_id: str, username: str) -> AgentRun | None:
+    run = await get_run(run_id)
+    if run is None or run.username != username:
+        return None
+    await _update_run(run_id, status="cancelled", error="用户取消")
+    async with SessionLocal() as db:
+        rows = await db.execute(
+            select(AgentToolCall).where(
+                AgentToolCall.run_id == run_id, AgentToolCall.status == "pending"
+            )
+        )
+        for call in rows.scalars():
+            call.status = "failed"
+            call.error = "运行已取消"
+            call.completed_at = now()
+        await db.commit()
+    return await get_run(run_id)
+
+
+async def submit_tool_result(run_id: str, call_id: str, result: str, error: str = "") -> None:
+    run = await get_run(run_id)
+    if run is None:
+        raise ValueError("运行不存在")
+    async with SessionLocal() as db:
+        call = await db.get(AgentToolCall, call_id)
+        if call is None or call.run_id != run_id:
+            raise ValueError("工具调用不存在或不属于该运行")
+        if call.status != "pending":
+            return  # 幂等：重复回传直接忽略
+        text = (error or result)[:MAX_TOOL_RESULT_CHARS]
+        call.status = "failed" if error else "succeeded"
+        call.result = result[:MAX_TOOL_RESULT_CHARS]
+        call.error = error
+        call.completed_at = now()
+        await db.commit()
+        name = call.name
+
+    content = f"工具执行失败：{error}" if error else result
+    await append_message(
+        run.session_id,
+        ToolMessage(content=content[:MAX_TOOL_RESULT_CHARS], tool_call_id=call_id, name=name),
+    )
+    if not await pending_client_calls(run_id):
+        await _update_run(run_id, status="running")
+
+
+# ---------------------------------------------------------------- 系统提示与上下文
+def _build_system(run: AgentRun) -> str:
+    parts = [
+        SYSTEM_PROMPT,
+        "你可以使用 list_workspace_dir / read_workspace_file / search_workspace 读取用户本地工作区。"
+        "这些工具由用户电脑执行，路径必须是相对工作区根目录的相对路径，不要编造绝对路径。"
+        "先列目录或搜索，再读取关键文件；每次只读必要行区间，避免一次读取整个项目。",
+    ]
+    if run.memory.strip():
+        parts.append("用户偏好与项目背景：\n" + run.memory.strip())
+    return "\n\n".join(parts)
+
+
+async def _load_lc_messages(session_id: str) -> list[Any]:
+    rows = await get_session_messages(session_id)
+    return [deserialize_message(json.loads(row.payload)) for row in rows]
+
+
+async def _maybe_rag_context(run: AgentRun, lc_messages: list[Any]) -> str:
+    if not run.use_rag or not settings.agent_use_rag:
+        return ""
+    if any(isinstance(message, AIMessage) for message in lc_messages):
+        return ""  # 只在首轮注入，避免重复
+    query = next(
+        (m.content for m in reversed(lc_messages) if isinstance(m, HumanMessage)), ""
+    )
+    if not query.strip():
+        return ""
+    try:
+        return await asyncio.to_thread(rag.retrieve, query[:1000])
+    except Exception:  # noqa: BLE001 - 检索失败不阻断对话
+        return ""
+
+
+# ---------------------------------------------------------------- 运行循环
+async def run_events(run_id: str) -> AsyncIterator[dict[str, Any]]:
+    run = await get_run(run_id)
+    if run is None:
+        yield {"type": "error", "code": "run_not_found"}
+        return
+    if run.status == "completed":
+        yield {"type": "done", "runId": run_id, "status": "completed"}
+        return
+    if run.status in ("failed", "cancelled"):
+        yield {"type": "error", "code": run.status, "message": run.error}
+        return
+
+    yield {"type": "run:start", "runId": run.id, "sessionId": run.session_id}
+
+    pending = await pending_client_calls(run_id)
+    if pending:
+        yield {
+            "type": "awaiting_tool",
+            "runId": run_id,
+            "pending": [{"callId": c.id, "name": c.name} for c in pending],
+        }
+        return
+
+    started = time.perf_counter()
+    input_tokens = 0
+    output_tokens = 0
+    answer_chars = 0
+
+    if not has_llm():
+        text = "（服务端未配置模型密钥，已跳过真实调用）"
+        await append_message(run.session_id, AIMessage(content=text))
+        await _update_run(run_id, status="completed")
+        yield {"type": "delta", "text": text}
+        yield {"type": "done", "runId": run_id, "status": "completed"}
+        return
+
+    while True:
+        fresh = await get_run(run_id)
+        if fresh is None or fresh.status == "cancelled":
+            yield {"type": "done", "runId": run_id, "status": "cancelled"}
+            return
+        if fresh.step >= fresh.max_steps:
+            await _update_run(run_id, status="failed", error="达到最大步数")
+            yield {"type": "error", "code": "max_steps"}
+            return
+
+        step = fresh.step + 1
+        await _update_run(run_id, step=step, status="running")
+        yield {"type": "status", "stage": "generating", "step": step}
+
+        history = await _load_lc_messages(fresh.session_id)
+        system = _build_system(fresh)
+        rag_context = await _maybe_rag_context(fresh, history)
+        if rag_context:
+            system += "\n\n知识库检索结果：\n" + rag_context[:6000]
+        lc_messages = [SystemMessage(content=system), *history]
+
+        collector = MetricsCollector()
+        merged: Any = None
+        model = build_model().bind_tools(ALL_TOOLS).bind(max_tokens=settings.assistant_max_tokens)
+        async for chunk in model.astream(lc_messages, config={"callbacks": [collector]}):
+            collector.apply_usage(_chunk_usage(chunk))
+            merged = chunk if merged is None else merged + chunk
+            text = _chunk_text(chunk)
+            if text:
+                answer_chars += len(text)
+                yield {"type": "delta", "text": text}
+
+        input_tokens += collector.input_tokens
+        output_tokens += collector.output_tokens
+
+        tool_calls = list(getattr(merged, "tool_calls", []) or []) if merged is not None else []
+        await append_message(fresh.session_id, merged if merged is not None else AIMessage(content=""))
+
+        if not tool_calls:
+            await _update_run(run_id, status="completed")
+            yield {
+                "type": "metrics",
+                "inputTokens": input_tokens,
+                "outputTokens": output_tokens,
+                "tokens": input_tokens + output_tokens,
+                "timeCost": round(time.perf_counter() - started, 3),
+                "steps": step,
+            }
+            yield {"type": "done", "runId": run_id, "status": "completed"}
+            return
+
+        # 先执行服务端工具，再处理需要客户端执行的调用
+        client_calls = []
+        for call in tool_calls:
+            name = call.get("name") or ""
+            args = call.get("args") or {}
+            call_id = call.get("id") or name
+            if name in CLIENT_TOOL_NAMES:
+                client_calls.append(call)
+                continue
+            yield {"type": "status", "stage": "working", "step": step}
+            yield {"type": "tool_call", "callId": call_id, "name": name, "args": args, "source": "server"}
+            result = await _run_tool(name, args)
+            await append_message(
+                fresh.session_id,
+                ToolMessage(content=result[:MAX_TOOL_RESULT_CHARS], tool_call_id=call_id, name=name),
+            )
+            yield {
+                "type": "tool_result",
+                "callId": call_id,
+                "name": name,
+                "preview": result[:300],
+                "source": "server",
+            }
+
+        if client_calls:
+            async with SessionLocal() as db:
+                for call in client_calls:
+                    db.add(
+                        AgentToolCall(
+                            id=call.get("id") or new_id(),
+                            run_id=run_id,
+                            session_id=fresh.session_id,
+                            name=call.get("name") or "",
+                            args_json=json.dumps(call.get("args") or {}, ensure_ascii=False),
+                            source="client",
+                            status="pending",
+                            created_at=now(),
+                        )
+                    )
+                await db.commit()
+            await _update_run(run_id, status="awaiting_tool")
+            for call in client_calls:
+                yield {
+                    "type": "tool_request",
+                    "runId": run_id,
+                    "callId": call.get("id"),
+                    "name": call.get("name"),
+                    "args": call.get("args") or {},
+                }
+            yield {
+                "type": "awaiting_tool",
+                "runId": run_id,
+                "pending": [
+                    {"callId": c.get("id"), "name": c.get("name")} for c in client_calls
+                ],
+            }
+            return

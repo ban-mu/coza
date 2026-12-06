@@ -1,0 +1,29 @@
+// 主进程 / preload 侧的 TypeScript 配置
+// 覆盖范围：electron.vite.config.ts、src/main、src/preload、src/shared
+// 注意：tsc 只做类型检查（noEmit），实际编译由 electron-vite（rollup）完成
+{
+  "compilerOptions": {
+    "target": "ES2022",          // 输出语法目标（Node 20+ 支持）
+    "module": "ESNext",          // 模块系统用 ESNext，配合 Bundler 解析
+    "moduleResolution": "Bundler", // 模块解析策略，适配打包器
+    "lib": ["ES2022"],          // 可用的内置类型（主进程没有 DOM）
+    "strict": true,              // 开启严格模式
+    "skipLibCheck": true,        // 跳过 .d.ts 类型检查，加速
+    "esModuleInterop": true,     // 允许 import x from 'cjs-module'
+    "resolveJsonModule": true,   // 允许 import json 文件
+    "allowJs": true,             // 允许混入 .js 文件
+    "checkJs": false,            // 但不检查 .js 的类型（临时写 js 不被卡）
+    "noEmit": true,              // 只检查不输出
+    "types": ["node", "electron-vite/node"], // 引入 node 和 electron-vite 类型
+    "baseUrl": ".",
+    "paths": {
+      "@shared/*": ["src/shared/*"]  // 路径别名，和 electron.vite.config.ts 对齐
+    }
+  },
+  "include": [
+    "electron.vite.config.ts",
+    "src/main/**/*",
+    "src/preload/**/*",
+    "src/shared/**/*"
+  ]
+}

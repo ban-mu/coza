@@ -1,0 +1,71 @@
+.home {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  justify-content: center;
+  padding: 48px 32px 40px;
+}
+
+.inner {
+  width: 100%;
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.title {
+  margin: 0 0 6px;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: @text-primary;
+}
+
+.tryLabel {
+  margin-top: 22px;
+  font-size: 12px;
+  color: @text-tertiary;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px;
+  text-align: left;
+  background: @bg-surface;
+  border: 1px solid @border;
+  border-radius: @radius-md;
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+
+  &:hover {
+    border-color: @border-strong;
+    box-shadow: @shadow-sm;
+  }
+}
+
+.cardIcon {
+  color: @brand;
+  display: inline-flex;
+}
+
+.cardTitle {
+  font-size: 13px;
+  font-weight: 500;
+  color: @text-primary;
+  line-height: 1.45;
+}
+
+.cardDesc {
+  font-size: 12px;
+  color: @text-tertiary;
+  line-height: 1.5;
+}

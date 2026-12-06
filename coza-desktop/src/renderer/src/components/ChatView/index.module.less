@@ -1,0 +1,280 @@
+.chat {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  padding: 22px 32px 8px;
+}
+
+.thread {
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-bottom: 12px;
+}
+
+.userRow {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.userBubble {
+  max-width: 76%;
+  padding: 10px 14px;
+  border-radius: @radius-md;
+  background: @bg-muted;
+  border: 1px solid @border;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.assistantRow {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.roleLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: @text-tertiary;
+}
+
+.content {
+  font-size: 14px;
+  line-height: 1.72;
+  color: @text-primary;
+  word-break: break-word;
+  user-select: text;
+}
+
+.paragraph {
+  margin: 0 0 10px;
+  white-space: pre-wrap;
+
+  &:last-child {
+    margin-bottom: 0;
+  }
+}
+
+.codeBlock {
+  margin: 10px 0;
+  border: 1px solid @border;
+  border-radius: @radius-sm;
+  background: @bg-muted;
+  overflow: hidden;
+}
+
+.codeHead {
+  display: flex;
+  justify-content: space-between;
+  padding: 5px 10px;
+  font-size: 11px;
+  color: @text-tertiary;
+  border-bottom: 1px solid @border;
+  font-family: @font-mono;
+}
+
+.code {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-family: @font-mono;
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre;
+  user-select: text;
+}
+
+.inlineCode {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: @bg-muted;
+  font-family: @font-mono;
+  font-size: 12.5px;
+}
+
+.errorText {
+  color: @danger;
+}
+
+.metrics {
+  align-self: flex-start;
+  font-size: 11.5px;
+  color: @text-tertiary;
+  font-family: @font-mono;
+}
+
+.dock {
+  padding: 8px 32px 18px;
+}
+
+.dockInner {
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+}
+
+.heading {
+  margin: 8px 0;
+  line-height: 1.35;
+}
+
+.action,
+.jump {
+  align-self: flex-start;
+  padding: 5px 11px;
+  color: @text-secondary;
+  background: @bg-surface;
+  border: 1px solid @border;
+  border-radius: @radius-sm;
+
+  &:hover:not(:disabled) {
+    color: @text-primary;
+    background: @bg-hover;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+  }
+}
+
+.dock {
+  position: relative;
+}
+
+.jump {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  right: 32px;
+  box-shadow: @shadow-sm;
+}
+
+.userBubble {
+  max-height: 260px;
+  overflow: auto;
+}
+
+.userFiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed @border;
+}
+
+.userFile {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 200px;
+  overflow: hidden;
+  font-size: 11.5px;
+  color: @text-tertiary;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ===== 流式状态与工具轨迹 ===== */
+.liveBar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 4px;
+  font-family: @font-mono;
+  font-size: 11px;
+  color: @text-tertiary;
+  font-variant-numeric: tabular-nums;
+}
+
+.liveDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: livePulse 1.1s ease-in-out infinite;
+}
+
+@keyframes livePulse {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.toolChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 320px;
+  padding: 2px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: @text-secondary;
+  background: @bg-muted;
+  border: 1px solid @border;
+  border-radius: 999px;
+}
+
+/* ===== 流式 Markdown 的列表、引用、分隔线与代码复制 ===== */
+.copyCode {
+  padding: 0 2px;
+  font-size: 11px;
+  color: @text-tertiary;
+  background: transparent;
+  border: 0;
+
+  &:hover {
+    color: @text-primary;
+  }
+}
+
+.list {
+  margin: 4px 0 10px;
+  padding-left: 22px;
+
+  li {
+    margin: 2px 0;
+    line-height: 1.7;
+  }
+}
+
+.quote {
+  margin: 6px 0 10px;
+  padding: 4px 12px;
+  color: @text-secondary;
+  white-space: pre-wrap;
+  border-left: 3px solid @border;
+}
+
+.rule {
+  margin: 12px 0;
+  border: 0;
+  border-top: 1px solid @border;
+}
