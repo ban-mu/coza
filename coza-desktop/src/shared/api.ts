@@ -3,6 +3,7 @@ import type {
   AppSettings,
   AuthSession,
   FileNode,
+  NetLogEntry,
   RagDocMeta,
   SendPayload,
   Session,
@@ -114,5 +115,16 @@ export interface CoastApi {
   memory: {
     get(): Promise<string>
     save(text: string): Promise<boolean>
+  }
+
+  /**
+   * 开发调试：主进程网络请求记录。
+   * 生产构建下 list 返回空数组、不采集也不写文件。
+   */
+  netlog: {
+    list(): Promise<NetLogEntry[]>
+    clear(): Promise<void>
+    /** 请求新建/更新时推送（同一 id 会多次推送，按 id 合并） */
+    onEntry(listener: (entry: NetLogEntry) => void): () => void
   }
 }

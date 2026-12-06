@@ -7,8 +7,12 @@ import { TitleBar } from './components/TitleBar'
 import { SettingsPanel } from './components/SettingsPanel'
 import { FilePreview } from './components/FilePreview'
 import { LoginPage } from './components/LoginPage'
+import { DebugPanel } from './components/DebugPanel'
 import { useAppStore } from './store/appStore'
 import styles from './App.module.less'
+
+/** 开发模式：渲染层由 dev server 以 http:// 提供；生产构建走 file:// */
+const isDev = location.protocol === 'http:'
 
 export default function App() {
 
@@ -88,6 +92,7 @@ export default function App() {
 
       {settingsOpen && <SettingsPanel />}
       <FilePreview />
+      {isDev && <DebugPanel />}
 
       {notice && (
         <div className={`${styles.toast} ${notice.type === 'error' ? styles.error : ''}`}>

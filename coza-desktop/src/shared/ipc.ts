@@ -59,5 +59,10 @@ export const IPC = {
 
   /* ===== 长期记忆 ===== */
   memoryGet: 'memory:get',                  // 读取长期记忆文本
-  memorySave: 'memory:save'                 // 保存长期记忆文本
+  memorySave: 'memory:save',                // 保存长期记忆文本
+
+  /* ===== 开发调试：主进程网络请求记录 ===== */
+  netLogList: 'netlog:list',                // 读取已采集的请求记录
+  netLogClear: 'netlog:clear',              // 清空记录
+  netLogEvent: 'netlog:event'               // 【事件推送】有新的/更新的请求记录
 } as const

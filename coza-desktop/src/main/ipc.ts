@@ -34,6 +34,7 @@ import {
 } from './store'
 import { clearGatewayToken, getGatewayToken, setGatewayToken } from './secrets'
 import { clearRagDocs, listRagDocs, removeRagDoc, uploadRagFiles } from './knowledge'
+import { beginNetLog, clearNetLog, netLogList } from './netlog'
 
 /** 文件树与目录遍历时跳过的目录（标识符保留，供工作区展示使用） */
 const IGNORED_DIRS = new Set([
@@ -382,6 +383,13 @@ export function registerIpc(): void {
   ipcMain.handle(
     IPC.authLogin,
     async (_event, payload: { username: string; password: string }): Promise<AuthSession> => {
+      // 只记录用户名，密码不落日志
+      const trace = beginNetLog({
+        label: '登录',
+        method: 'POST',
+        url: `${GATEWAY_ORIGIN}/api/auth/login`,
+        requestBody: JSON.stringify({ username: payload.username })
+      })
       let res: Response
       try {
         res = await fetch(`${GATEWAY_ORIGIN}/api/auth/login`, {
@@ -389,43 +397,65 @@ export function registerIpc(): void {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ username: payload.username, password: payload.password })
         })
-      } catch {
+      } catch (error) {
+        trace.fail(error)
         throw new Error('无法连接企业网关，请确认 coza-gateway 已启动后重试')
       }
-      if (!res.ok) throw new Error(await gatewayError(res, '登录失败'))
-      const data = (await res.json()) as {
-        token?: string
-        user: AuthSession['user']
-        expiresAt: number | null
+      trace.respond(res.status)
+      try {
+        if (!res.ok) throw new Error(await gatewayError(res, '登录失败'))
+        const data = (await res.json()) as {
+          token?: string
+          user: AuthSession['user']
+          expiresAt: number | null
+        }
+        if (!data.token || !data.user) throw new Error('网关登录响应不完整，请稍后重试')
+        // JWT 只保存在主进程 safeStorage，绝不在 IPC 返回值中交给渲染层
+        setGatewayToken(data.token)
+        scheduleAuthExpiry(data.expiresAt)
+        trace.finish()
+        return { user: data.user, expiresAt: data.expiresAt }
+      } catch (error) {
+        trace.fail(error)
+        throw error
       }
-      if (!data.token || !data.user) throw new Error('网关登录响应不完整，请稍后重试')
-      // JWT 只保存在主进程 safeStorage，绝不在 IPC 返回值中交给渲染层
-      setGatewayToken(data.token)
-      scheduleAuthExpiry(data.expiresAt)
-      return { user: data.user, expiresAt: data.expiresAt }
     }
   )
 
   ipcMain.handle(IPC.authSession, async (): Promise<AuthSession | null> => {
     const token = getGatewayToken()
     if (!token) return null
+    const trace = beginNetLog({
+      label: '校验登录态',
+      method: 'GET',
+      url: `${GATEWAY_ORIGIN}/api/auth/me`
+    })
     let res: Response
     try {
       res = await fetch(`${GATEWAY_ORIGIN}/api/auth/me`, {
         headers: { authorization: `Bearer ${token}` }
       })
-    } catch {
+    } catch (error) {
+      trace.fail(error)
       // 网络故障不代表登录失效：保留本地 Token，允许稍后重试恢复
       throw new Error('暂时无法连接企业网关，请检查服务后重试')
     }
-    if (res.status === 401) {
-      clearAuthSession('登录已过期，请重新登录')
-      return null
+    trace.respond(res.status)
+    try {
+      if (res.status === 401) {
+        clearAuthSession('登录已过期，请重新登录')
+        trace.finish()
+        return null
+      }
+      if (!res.ok) throw new Error(await gatewayError(res, '登录状态校验失败'))
+      const data = (await res.json()) as AuthSession
+      scheduleAuthExpiry(data.expiresAt)
+      trace.finish()
+      return { user: data.user, expiresAt: data.expiresAt }
+    } catch (error) {
+      trace.fail(error)
+      throw error
     }
-    if (!res.ok) throw new Error(await gatewayError(res, '登录状态校验失败'))
-    const data = (await res.json()) as AuthSession
-    scheduleAuthExpiry(data.expiresAt)
-    return { user: data.user, expiresAt: data.expiresAt }
   })
 
   ipcMain.handle(IPC.authLogout, () => {
@@ -590,4 +620,8 @@ export function registerIpc(): void {
     saveMemory(String(text ?? ''))
     return true
   })
+
+  /* ===== 开发调试：主进程网络请求记录（生产构建返回空） ===== */
+  ipcMain.handle(IPC.netLogList, () => netLogList())
+  ipcMain.handle(IPC.netLogClear, () => clearNetLog())
 }

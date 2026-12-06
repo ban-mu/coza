@@ -13,7 +13,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { IPC } from '@shared/ipc'
 import type { CoastApi } from '@shared/api'
-import type { AgentEvent } from '@shared/types'
+import type { AgentEvent, NetLogEntry } from '@shared/types'
 
 /**
  * 事件订阅封装：给 ipcRenderer.on 套一层，
@@ -92,6 +92,13 @@ const api: CoastApi = {
   memory: {
     get: () => ipcRenderer.invoke(IPC.memoryGet),
     save: (text) => ipcRenderer.invoke(IPC.memorySave, text)
+  },
+
+  /* ===== 开发调试：主进程网络请求记录 ===== */
+  netlog: {
+    list: () => ipcRenderer.invoke(IPC.netLogList),
+    clear: () => ipcRenderer.invoke(IPC.netLogClear),
+    onEntry: (listener) => subscribe<NetLogEntry>(IPC.netLogEvent, listener)
   }
 }
 
