@@ -68,11 +68,33 @@ export type AgentEvent =
   | { type: 'run:end'; runId: string; session: Session; persistenceError?: string }
 
 export type SendPayload = {
-  runId: string
   sessionId: string
   /** 本轮引用的工作区文件，主进程会重新校验并读取内容 */
   files?: FileAttachment[]
 } & ({ text: string } | { retry: true })
+
+export interface AssistantRequest {
+  message: string
+  history: Array<{ role: ChatMessage['role']; content: string }>
+  memory: string
+  use_rag: boolean
+}
+
+export interface PreparedChat {
+  session: Session
+  questionId: string
+  request: AssistantRequest
+  timeoutMs: number
+}
+
+export interface ChatResult {
+  sessionId: string
+  questionId: string
+  content: string
+  status: MessageStatus
+  error?: string
+  metrics?: RunMetrics
+}
 
 export interface FileAttachment {
   /** 相对工作区根目录的路径 */
@@ -110,12 +132,7 @@ export interface RagDocMeta {
   addedAt: number
 }
 
-/**
- * 主进程网络请求调试记录（仅开发模式采集）。
- *
- * 主进程发出的 fetch 不经过渲染进程网络栈，DevTools 的 Network 面板看不到，
- * 因此由主进程包一层记录请求/响应/耗时，再通过 IPC 推给渲染层的调试抽屉。
- */
+/** 渲染进程网络请求调试记录（仅开发模式采集）。 */
 export interface NetLogEntry {
   id: string
   /** 业务标签，如「助手对话」「登录」 */

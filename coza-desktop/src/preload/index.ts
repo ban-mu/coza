@@ -13,21 +13,10 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { IPC } from '@shared/ipc'
 import type { CoastApi } from '@shared/api'
-import type { AgentEvent, NetLogEntry } from '@shared/types'
-
-/**
- * 事件订阅封装：给 ipcRenderer.on 套一层，
- * 返回一个 unsubscribe 函数，方便 React useEffect 清理。
- */
-function subscribe<T>(channel: string, listener: (payload: T) => void): () => void {
-  const handler = (_event: unknown, payload: T): void => listener(payload)
-  ipcRenderer.on(channel, handler)
-  return () => ipcRenderer.removeListener(channel, handler)
-}
 
 /**
  * 暴露给渲染进程的 API 对象（window.coast）。
- * 每个方法最终都走 ipcRenderer.invoke（请求-响应）或 subscribe（事件订阅）。
+ * 每个方法最终都走 ipcRenderer.invoke（请求-响应）。
  */
 const api: CoastApi = {
   /* ===== 窗口控制 ===== */
@@ -48,13 +37,10 @@ const api: CoastApi = {
     save: (patch) => ipcRenderer.invoke(IPC.settingsSave, patch)
   },
 
-  /* ===== 统一认证：JWT 不暴露给渲染进程 ===== */
+  /* ===== 网关凭据的本机存储 ===== */
   auth: {
-    login: (payload) => ipcRenderer.invoke(IPC.authLogin, payload),
-    session: () => ipcRenderer.invoke(IPC.authSession),
-    logout: () => ipcRenderer.invoke(IPC.authLogout),
-    onUnauthorized: (listener) =>
-      subscribe<{ reason?: string; message?: string }>(IPC.authUnauthorized, listener)
+    getToken: () => ipcRenderer.invoke(IPC.authTokenGet),
+    setToken: (token) => ipcRenderer.invoke(IPC.authTokenSet, token)
   },
 
   /* ===== 工作区 ===== */
@@ -73,32 +59,16 @@ const api: CoastApi = {
     remove: (id) => ipcRenderer.invoke(IPC.sessionDelete, id)
   },
 
-  /* ===== 对话 ===== */
+  /* ===== 对话的本地上下文与持久化 ===== */
   chat: {
-    send: (payload) => ipcRenderer.invoke(IPC.chatSend, payload),
-    abort: (runId) => ipcRenderer.invoke(IPC.chatAbort, runId),
-    onEvent: (listener) => subscribe<AgentEvent>(IPC.chatEvent, listener)
-  },
-
-  /* ===== 企业知识库（服务端 RAG） ===== */
-  rag: {
-    list: () => ipcRenderer.invoke(IPC.ragList),
-    import: () => ipcRenderer.invoke(IPC.ragImport),
-    remove: (id) => ipcRenderer.invoke(IPC.ragRemove, id),
-    clear: () => ipcRenderer.invoke(IPC.ragClear)
+    prepare: (payload) => ipcRenderer.invoke(IPC.chatPrepare, payload),
+    complete: (result) => ipcRenderer.invoke(IPC.chatComplete, result)
   },
 
   /* ===== 长期记忆 ===== */
   memory: {
     get: () => ipcRenderer.invoke(IPC.memoryGet),
     save: (text) => ipcRenderer.invoke(IPC.memorySave, text)
-  },
-
-  /* ===== 开发调试：主进程网络请求记录 ===== */
-  netlog: {
-    list: () => ipcRenderer.invoke(IPC.netLogList),
-    clear: () => ipcRenderer.invoke(IPC.netLogClear),
-    onEntry: (listener) => subscribe<NetLogEntry>(IPC.netLogEvent, listener)
   }
 }
 

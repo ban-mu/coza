@@ -91,13 +91,10 @@ webPreferences: {
 
 | API | 用途 | 位置 |
 | --- | --- | --- |
-| `dialog.showOpenDialog(win, options)` | 选择工作区目录、选择知识库文件 | `main/ipc.ts` |
+| `dialog.showOpenDialog(win, options)` | 选择工作区目录 | `main/ipc.ts` |
 | `dialog.showOpenDialog(options)` | 没有窗口时的兜底调用 | `main/ipc.ts` |
 
-两处调用：
-
-- `workspace:pick`：`properties: ['openDirectory']`
-- `rag:import`：`properties: ['openFile', 'multiSelections']` + 扩展名过滤
+`workspace:pick` 使用 `properties: ['openDirectory']`。知识库由渲染进程的文件选择框提供 `File` 对象。
 
 > 之所以要 `BrowserWindow.fromWebContents(event.sender)`：把对话框挂到调用它的窗口上，形成模态关系，避免对话框跑到别的窗口后面。
 
@@ -127,9 +124,8 @@ webPreferences: {
 | `app:info` | `window.coast.app.info()` | 无 | `{ version, electron, node, userData }` |
 | `settings:get` | `window.coast.settings.get()` | 无 | `AppSettings` |
 | `settings:save` | `window.coast.settings.save(patch)` | `Partial<AppSettings>` | `AppSettings` |
-| `auth:login` | `window.coast.auth.login(...)` | `{ username, password }` | `AuthSession` |
-| `auth:session` | `window.coast.auth.session()` | 无 | `AuthSession \| null` |
-| `auth:logout` | `window.coast.auth.logout()` | 无 | `void` |
+| `auth:token:get` | `window.coast.auth.getToken()` | 无 | `string` |
+| `auth:token:set` | `window.coast.auth.setToken(token)` | `string` | `void` |
 | `workspace:pick` | `window.coast.workspace.pick()` | 无 | `{ root, name } \| null` |
 | `workspace:recent` | `window.coast.workspace.recent()` | 无 | `RecentWorkspaceInfo[]` |
 | `workspace:tree` | `window.coast.workspace.tree(relPath)` | `string` | `FileNode[]` |
@@ -138,31 +134,14 @@ webPreferences: {
 | `session:create` | `window.coast.sessions.create()` | 无 | `Session` |
 | `session:get` | `window.coast.sessions.get(id)` | `string` | `Session \| null` |
 | `session:delete` | `window.coast.sessions.remove(id)` | `string` | `SessionMeta[]` |
-| `chat:send` | `window.coast.chat.send(payload)` | `SendPayload` | `{ ok, error? }` |
-| `chat:abort` | `window.coast.chat.abort(runId)` | `string` | `boolean` |
-| `rag:list` | `window.coast.rag.list()` | 无 | `RagDocMeta[]` |
-| `rag:import` | `window.coast.rag.import()` | 无 | `{ ok, message, docs }` |
-| `rag:remove` | `window.coast.rag.remove(id)` | `string` | `RagDocMeta[]` |
-| `rag:clear` | `window.coast.rag.clear()` | 无 | `RagDocMeta[]` |
+| `chat:prepare` | `window.coast.chat.prepare(payload)` | `SendPayload` | `PreparedChat` |
+| `chat:complete` | `window.coast.chat.complete(result)` | `ChatResult` | `Session \| null` |
 | `memory:get` | `window.coast.memory.get()` | 无 | `string` |
 | `memory:save` | `window.coast.memory.save(text)` | `string` | `boolean` |
 
-### 7.2 主进程 → 渲染层：`webContents.send`
+### 7.2 渲染进程的登录与对话
 
-| 通道 | 触发时机 | 载荷 |
-| --- | --- | --- |
-| `auth:unauthorized` | JWT 过期或请求返回 401 | `{ reason?, message? }` |
-| `chat:event` | 一轮生成的状态、增量、工具、结束 | `AgentEvent` |
-
-`chat:event` 的 `AgentEvent`：
-
-```ts
-| { type: 'run:start'; runId; session }
-| { type: 'run:status'; runId; stage }
-| { type: 'run:delta'; runId; text }
-| { type: 'run:tool'; runId; name; args }
-| { type: 'run:end'; runId; session; persistenceError? }
-```
+渲染进程直接发起登录和对话请求。`chat:prepare` 准备附件与历史并保存提问，`chat:complete` 保存最终状态与回复。SSE 增量由渲染进程直接写入会话状态。
 
 ---
 
@@ -247,18 +226,18 @@ webPreferences: {
 - 渲染层收到的错误消息通常带前缀：`Error invoking remote method 'workspace:pick': ...`。
 - 所以业务错误建议两种方式之一：
   1. 抛出 Error，让渲染层 `try/catch`；
-  2. 返回 `{ ok: false, error }`，由渲染层决定 UI（本项目 `chat:send` 用这种）。
+  2. 返回 `{ ok: false, error }`，由渲染层决定 UI。
 
 ### 9.4 同步 / 异步
 
 - 只用 `invoke` / `handle`（异步、返回 Promise）。
 - 不要用 `ipcRenderer.sendSync`：它会阻塞渲染进程，流式场景绝对不能用。
-- 主进程处理耗时任务时不要阻塞事件循环；本项目把 SSE 解析放在异步循环里，合帧用 `setTimeout`。
+- 主进程处理耗时任务时不要阻塞事件循环；本项目在渲染进程异步解析 SSE，使用 `setTimeout` 合并增量。
 
 ### 9.5 事件推送
 
 - 主进程用 `webContents.send(channel, payload)`，渲染层用 `ipcRenderer.on(channel, handler)`。
-- 订阅必须能取消（preload 的 `subscribe` 返回 unsubscribe），否则组件卸载后仍会收到事件、造成泄漏。
+- 如果使用事件订阅，组件卸载时应取消订阅。
 - 事件载荷同样受结构化克隆限制。
 
 ### 9.6 安全要求
@@ -267,7 +246,7 @@ webPreferences: {
 - 主进程要把渲染层当“不可信输入”：本项目在 `workspace:tree` 里用 `relative()` 做路径越界校验。
 - 工作区文件读取（`workspace:read`）额外做了：`realpath` 后的越界校验、敏感文件（`.env`、私钥等）拦截、二进制文件拦截、单文件 256 KB 截断；附加到模型上下文时再按 16k 字符截断，避免撑爆上下文。
 - 文件路径、URL 这类参数在主进程再校验一次，不能只靠渲染层。
-- 返回给渲染层的数据不包含 JWT、厂商 Key 等敏感字段。
+- 渲染进程使用网关 JWT 发起请求，厂商 Key 由网关管理。
 
 ### 9.7 注册时机
 
@@ -281,8 +260,6 @@ webPreferences: {
 | --- | --- |
 | `contextBridge.exposeInMainWorld('coast', api)` | 把白名单 API 挂到 `window.coast` |
 | `ipcRenderer.invoke(channel, payload)` | 请求-响应 |
-| `ipcRenderer.on(channel, handler)` | 订阅主进程事件 |
-| `ipcRenderer.removeListener(channel, handler)` | 取消订阅，防止泄漏 |
 
 `contextBridge` 的限制：只能传递可克隆的值和函数；函数会被代理到隔离世界，不能把 `ipcRenderer` 直接塞进去。
 
@@ -292,10 +269,10 @@ webPreferences: {
 
 | API | 说明 |
 | --- | --- |
-| `ipcRenderer.send` / `ipcMain.on` | 单向消息；本项目统一用 invoke + event |
+| `ipcRenderer.send` / `ipcMain.on` | 单向消息；本项目统一用 invoke |
 | `ipcRenderer.sendSync` | 同步阻塞，不推荐 |
 | `webContents.executeJavaScript` | 主进程注入脚本；本项目不需要 |
-| `session` / `net` / `protocol` | 自定义协议、代理、Cookie；本项目用 Node `fetch` |
+| `session` / `net` / `protocol` | 自定义协议、代理、Cookie；HTTP 由渲染进程发起 |
 | `Menu` / `Tray` / `Notification` | 菜单、托盘、系统通知；当前无 |
 | `clipboard` | 系统剪贴板；复制走渲染层 `navigator.clipboard` |
 | `nativeTheme` | 深色模式；当前固定浅色 |
@@ -309,11 +286,12 @@ webPreferences: {
 | 你想找 | 文件 |
 | --- | --- |
 | 窗口创建与安全配置 | `src/main/window.ts` |
-| IPC 注册与流式运行循环 | `src/main/ipc.ts` |
-| SSE 解析与事件标准化 | `src/main/assistant.ts` |
+| IPC 注册与本地对话持久化 | `src/main/ipc.ts` |
+| 对话运行、超时与取消 | `src/renderer/src/store/runAssistant.ts` |
+| SSE 解析与事件标准化 | `src/renderer/src/api/assistant.ts` |
 | JWT 加密存储 | `src/main/secrets.ts` |
 | 会话/设置/记忆持久化 | `src/main/store.ts` |
-| 知识库上传 | `src/main/knowledge.ts` |
+| 知识库上传 | `src/renderer/src/api/knowledge.ts` |
 | 通道常量 | `src/shared/ipc.ts` |
 | `window.coast` 契约 | `src/shared/api.ts` |
 | 代码预览面板 | `src/renderer/src/components/FilePreview` |

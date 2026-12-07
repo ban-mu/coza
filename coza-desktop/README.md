@@ -8,8 +8,8 @@ Coza Desktop（应用窗口名 Coast Desktop）是面向团队研发协作的 AI
 
 | 层 | 技术与职责 |
 | --- | --- |
-| Renderer | React 19、TypeScript、Zustand、Less 和 Ant Design 6，负责界面、会话状态和流式渲染 |
-| Main / Preload | Electron 33、Node.js、`contextBridge` 和 IPC，负责网关请求、SSE 解析、登录凭据和本地文件访问 |
+| Renderer | React 19、TypeScript、Zustand、Axios、Fetch、Less 和 Ant Design 6，负责网关请求、会话状态和流式渲染 |
+| Main / Preload | Electron 33、Node.js、`contextBridge` 和 IPC，负责本地文件访问、会话保存和持久化登录凭据 |
 | 内容展示 | 流式 Markdown 块解析，工作区代码预览使用 highlight.js |
 | 构建和打包 | electron-vite、Vite 5 和 electron-builder，开发窗口和 Windows 安装包使用同一份应用代码 |
 
@@ -27,7 +27,7 @@ npm ci
 npm run dev
 ```
 
-Electron 窗口会打开。使用网关初始化的体验账号登录，即 `SEED_USERNAME` 和 `SEED_PASSWORD` 对应的账号。默认网关地址为 `http://127.0.0.1:8787`，由 [主进程请求模块](src/main/assistant.ts) 定义。Vite 开发页面由 Electron 加载，桌面功能依赖 preload 提供的 `window.coast`。
+Electron 窗口会打开。使用网关初始化的体验账号登录，即 `SEED_USERNAME` 和 `SEED_PASSWORD` 对应的账号。默认网关地址 `http://127.0.0.1:8787` 由 [request.js](src/renderer/src/api/request.js) 定义，并在 [index.html](src/renderer/index.html) 的 CSP 中放行。Vite 开发页面由 Electron 加载，桌面功能依赖 preload 提供的 `window.coast`。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -41,7 +41,7 @@ Electron 窗口会打开。使用网关初始化的体验账号登录，即 `SEE
 
 | 要解决的问题 | 当前功能 |
 | --- | --- |
-| 模型增量可能被任意拆包，突发输出容易拖慢页面 | 主进程按 UTF-8 和 SSE 边界解析后合并增量，通常约每 32 ms 推送一次，积压到 1200 字符时提前推送。渲染层用 `requestAnimationFrame` 平滑展示。 |
+| 模型增量可能被任意拆包，突发输出容易拖慢页面 | 渲染进程按 UTF-8 和 SSE 边界解析后合并增量，通常约每 32 ms 更新一次，积压到 1200 字符时提前更新。正文用 `requestAnimationFrame` 平滑展示。 |
 | Markdown 半截语法会造成闪动或误排版 | 按块渲染标题、列表、引用、分隔线和围栏代码。未闭合的内容在生成中保持可读，已完成的块复用，代码可单独复制。 |
 | 长时间等待、断流和重复输出让用户难以判断状态 | 显示生成阶段、首字延迟、字数和显示速度。首段正文到达前对可重试的网络错误自动重试，最多 3 次尝试。停止、超时或正文开始后的断流会保留已收到的内容，可手动重试本轮。 |
 | 用户阅读上文或切换聊天时，输出容易打断操作 | 使用运行 ID 隔离增量。会话保存在本机，草稿由渲染层管理，支持切回生成中的会话。滚动到上文后可手动回到最新回复。 |
@@ -51,19 +51,13 @@ Electron 窗口会打开。使用网关初始化的体验账号登录，即 `SEE
 ## 请求链路与调试
 
 ```text
-React → preload / IPC → Electron Main
-      → coza-gateway POST /v1/assistant/stream
-      → coza-server POST /api/assistant/stream
+React → coza-gateway POST /v1/assistant/stream → coza-server POST /api/assistant/stream
+React → preload / IPC → Electron Main（准备本地上下文、保存会话和凭据）
 ```
 
-模型请求由 Electron 主进程发出。F12 的渲染进程 Network 面板只显示当前页面发出的请求。要观察 React 收到的流，在 Console 执行以下代码，然后发送一条消息：
+登录、会话校验和知识库通过 Axios 请求，统一处理 Bearer JWT、超时和 401。渲染进程在内存中持有调用网关所需的 JWT，主进程负责本机持久化。
 
-```js
-const stopWatching = window.coast.chat.onEvent(event => console.log(event))
-// 看完后执行 stopWatching()
-```
-
-查看原始 SSE 帧时，可用 `npm run dev -- --inspect=9229 --sourcemap` 启动，在 Chrome 的 `chrome://inspect` 附加到 `localhost:9229`，然后在 [assistant.ts](src/main/assistant.ts) 的读流循环里观察 `frame`。IPC 的 `run:delta` 可能合并了多条原始 SSE 的 `delta`。
+对话使用 `fetch` 发起带 JSON 和 Bearer JWT 的 POST，直接读取响应的 `ReadableStream`。停止和超时通过 `AbortController` 中断请求，正文到达后的断流会保留已收到的内容。打开 F12 → Network 可查看网关请求，选择 `assistant/stream` 查看 SSE，或在 [assistant.ts](src/renderer/src/api/assistant.ts) 的读流循环观察 `frame`。开发调试抽屉也会在内存中保留近期请求摘要。
 
 桌面端目前使用助手流与本地会话。持久化 Agent 会话、运行恢复和本地工具回传接口已在后端提供，桌面端尚未接入这条链路。
 
@@ -71,8 +65,9 @@ const stopWatching = window.coast.chat.onEvent(event => console.log(event))
 
 | 位置 | 内容 |
 | --- | --- |
-| [src/main/ipc.ts](src/main/ipc.ts) | 登录、生成生命周期、增量合并、工作区与桌面 IPC |
-| [src/main/assistant.ts](src/main/assistant.ts) | 网关助手请求、SSE 解析、错误处理 |
+| [src/main/ipc.ts](src/main/ipc.ts) | 工作区与桌面 IPC、准备本地对话上下文并保存本轮消息 |
+| [src/renderer/src/api](src/renderer/src/api) | Axios 请求封装、登录、知识库 API，以及网关助手 SSE |
+| [src/renderer/src/store/runAssistant.ts](src/renderer/src/store/runAssistant.ts) | 生成生命周期、取消、超时、重试和增量合并 |
 | [src/preload/index.ts](src/preload/index.ts) | 向 React 暴露的 `window.coast` 接口 |
 | [src/renderer/src/components](src/renderer/src/components) | 输入框、对话、富文本、文件预览和设置 |
 | [src/renderer/src/lib](src/renderer/src/lib) | 平滑输出和流式 Markdown 解析 |

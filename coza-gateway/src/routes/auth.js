@@ -16,7 +16,7 @@ function publicUser(user) {
   }
 }
 
-/** 账号密码登录：体验账号 test，返回 JWT 供客户端主进程使用 */
+/** 账号密码登录：返回 JWT 供客户端调用网关 */
 router.post('/login', async (req, res) => {
   const { username, password } = req.body || {}
   if (!username || !password) {

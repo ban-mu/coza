@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   App as AntApp,
   Button,
@@ -10,6 +10,7 @@ import {
 } from 'antd'
 import type { AppInfo } from '@shared/api'
 import type { RagDocMeta } from '@shared/types'
+import { clearRagDocs, listRagDocs, removeRagDoc, uploadRagFiles } from '../../api/knowledge'
 import { Icon } from '../Icon'
 import { useAppStore } from '../../store/appStore'
 import styles from './index.module.less'
@@ -26,11 +27,12 @@ export function SettingsPanel() {
   const [ragDocs, setRagDocs] = useState<RagDocMeta[]>([])
   const [ragBusy, setRagBusy] = useState(false)
   const [ragMessage, setRagMessage] = useState('')
+  const fileInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     void window.coast.app.info().then(setInfo)
     void window.coast.memory.get().then(setMemory)
-    void window.coast.rag.list().then(setRagDocs).catch(() => setRagMessage('暂时无法加载知识库'))
+    void listRagDocs().then(setRagDocs).catch(() => setRagMessage('暂时无法加载知识库'))
   }, [])
 
   if (!settings) return null
@@ -41,28 +43,39 @@ export function SettingsPanel() {
     message.success('长期记忆已保存')
   }
 
-  const importRag = async (): Promise<void> => {
+  const importRag = async (files: File[]): Promise<void> => {
+    if (!files.length) return
     setRagBusy(true)
     setRagMessage('')
     try {
-      const result = await window.coast.rag.import()
-      setRagDocs(result.docs)
-      setRagMessage(result.message)
-      message.success(result.message)
+      const count = await uploadRagFiles(files)
+      setRagDocs(await listRagDocs())
+      message.success(`已上传 ${count} 个文档`)
+    } catch (error) {
+      setRagMessage(error instanceof Error ? error.message : '文档导入失败')
+      await listRagDocs().then(setRagDocs).catch(() => {})
     } finally {
       setRagBusy(false)
     }
   }
 
   const removeRag = async (id: string): Promise<void> => {
-    setRagDocs(await window.coast.rag.remove(id))
-    message.success('文档已删除')
+    try {
+      setRagDocs(await removeRagDoc(id))
+      message.success('文档已删除')
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '文档删除失败')
+    }
   }
 
   const clearRag = async (): Promise<void> => {
-    setRagDocs(await window.coast.rag.clear())
-    setRagMessage('知识库已清空')
-    message.success('知识库已清空')
+    try {
+      setRagDocs(await clearRagDocs())
+      setRagMessage('知识库已清空')
+      message.success('知识库已清空')
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '清空知识库失败')
+    }
   }
 
   return (
@@ -128,7 +141,19 @@ export function SettingsPanel() {
           <section className={styles.section}>
             <div className={styles.cardHead}>
               <span className={styles.sectionTitle}>企业知识库（服务端 RAG）</span>
-              <Button size="small" loading={ragBusy} onClick={() => void importRag()}>
+              <input
+                ref={fileInput}
+                type="file"
+                hidden
+                multiple
+                accept=".md,.markdown,.txt,.json,.log,.csv,.ts,.tsx,.js,.py,.java,.go,.sql,.pdf"
+                onChange={(event) => {
+                  const files = Array.from(event.currentTarget.files ?? [])
+                  event.currentTarget.value = ''
+                  void importRag(files)
+                }}
+              />
+              <Button size="small" loading={ragBusy} onClick={() => fileInput.current?.click()}>
                 {ragBusy ? '上传中…' : '上传文档'}
               </Button>
             </div>

@@ -6,20 +6,20 @@ Coza 是一个 AI 研发协作桌面工作台。三个子项目放在同一个 G
 
 | 项目 | 默认本地端口 | 职责 |
 | --- | --- | --- |
-| [coza-desktop](coza-desktop/README.md) | 5173（Vite 开发页面） | Electron + React。管理会话、工作区、文件引用和流式交互。Renderer 通过 `window.coast` 使用 IPC，Main 持有网关 JWT 并消费 SSE。 |
+| [coza-desktop](coza-desktop/README.md) | 5173（Vite 开发页面） | Electron + React。管理会话、工作区、文件引用和流式交互。Renderer 请求网关并消费 SSE，通过 `window.coast` 操作本地文件和会话。 |
 | [coza-gateway](coza-gateway/README.md) | 8787 | Express + MySQL。负责登录、鉴权、模型路由、厂商密钥池、配额和审计。 |
 | [coza-server](coza-server/README.md) | 8000 | FastAPI + LangChain。负责上下文、历史摘要、Agent 工具编排和 RAG。 |
 | MySQL | 3306 | 保存网关的用户、模型目录、加密凭据和调用记录。服务端持久化 Agent 默认另用 SQLite。 |
 
 ~~~text
-React → IPC → Electron Main
+Electron Renderer
     → 网关 POST /v1/assistant/stream
     → 服务端 POST /api/assistant/stream
     → 网关 /internal/v1/chat/completions 或 /internal/v1/embeddings
     → 配置的模型厂商
 ~~~
 
-桌面端传入当前提问、对话历史和用户记忆。服务端按需总结较早历史，与近期原文一起构造上下文。SSE 增量经网关回到 Electron，由主进程解析后发给 React。网关也提供独立的 OpenAI 兼容接口。
+桌面端传入当前提问、对话历史和用户记忆。服务端按需总结较早历史，与近期原文一起构造上下文。SSE 增量经网关回到 Electron 渲染进程，由渲染进程解析并更新 React。网关也提供独立的 OpenAI 兼容接口。
 
 当前采用 Gateway 代调模型。两个方案的凭据边界、请求链路和 SSE 回流对比见 [Coza Agent 模型调用技术方案](技术方案.md)。
 
@@ -134,9 +134,9 @@ Invoke-RestMethod http://127.0.0.1:8000/api/health
 
 - 登录后发一条带标题、列表和代码块的提问，确认正文逐步显示，Markdown 能随输出更新，最后可复制回复。
 - 收到正文后点停止，检查部分回复保留。点击重试本轮，检查用户提问没有重复插入。首段正文前只有可重试的网络错误会自动重试，最多 3 次尝试。收到正文后的断流会保留已有内容，等待手动重试。
-- 生成中向上滚动或切换会话，再回到最新回复和原会话。增量按运行 ID 隔离。主进程约每 32 ms 合并增量，积压到 1200 字符时提前推送，渲染层按帧平滑显示。
+- 生成中向上滚动或切换会话，再回到最新回复和原会话。增量按运行 ID 隔离。渲染进程约每 32 ms 合并增量，积压到 1200 字符时提前更新，再按帧平滑显示。
 - 在设置中导入 PDF 或文本，打开知识库，然后提问仅文档中存在的信息。关闭知识库后的请求携带 `use_rag: false`，走普通模型对话。要让助手读取本地项目文件，可从工作区预览里点击「引用到对话」。
-- 检查响应协议时，助手流使用 `status`、`delta`、`metrics`、`done` 和 `error`。每个 SSE 事件是一段 `data:` JSON，事件之间用空行分隔。F12 Console 可用 `window.coast.chat.onEvent` 观察 React 收到的 IPC 事件，原始 SSE 帧的查看方式见 [桌面端 README](coza-desktop/README.md#请求链路与调试)。
+- 检查响应协议时，助手流使用 `status`、`delta`、`metrics`、`done` 和 `error`。每个 SSE 事件是一段 `data:` JSON，事件之间用空行分隔。打开 F12 → Network，选择 `assistant/stream` 查看流式请求。[桌面端调试说明](coza-desktop/README.md#请求链路与调试)
 
 ## 5. 持久化 Agent API
 

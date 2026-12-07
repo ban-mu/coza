@@ -1,8 +1,11 @@
 import { create } from 'zustand'
+import * as auth from '../api/auth'
+import { runAssistant } from './runAssistant'
 import type { RecentWorkspaceInfo } from '@shared/api'
 import type {
   AgentEvent,
   AppSettings,
+  ChatMessage,
   AssistantStage,
   AuthSession,
   FileAttachment,
@@ -14,6 +17,7 @@ import type {
 
 interface ActiveRun {
   id: string
+  controller: AbortController
   sessionId: string | null
   stage: AssistantStage | 'sending' | 'stopping'
   text: string
@@ -147,7 +151,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   bootstrap: async () => {
     set({ authStatus: 'checking', loginError: null, ready: false })
     try {
-      const authSession = await window.coast.auth.session()
+      const authSession = await auth.restoreSession()
       if (!authSession) {
         set(loggedOutState())
         return
@@ -163,7 +167,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (get().loginBusy) return
     set({ loginBusy: true, loginError: null })
     try {
-      const authSession = await window.coast.auth.login(credentials)
+      const authSession = await auth.login(credentials)
       set({ authStatus: 'authenticated', authSession, loginError: null })
       await get().loadAuthenticatedData()
       set({ loginBusy: false })
@@ -173,16 +177,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   logout: async () => {
+    get().run?.controller.abort()
     let loginError: string | null = null
     try {
-      await window.coast.auth.logout()
+      await auth.logout()
     } catch (error) {
-      loginError = errorMessage(error, '退出登录时网络异常，本地会话已清除')
+      loginError = errorMessage(error, '无法清除已保存的登录凭据')
     }
     set(loggedOutState(loginError))
   },
 
   handleUnauthorized: (payload) => {
+    get().run?.controller.abort()
     set(loggedOutState(payload.message ?? '登录会话已失效，请重新登录'))
   },
 
@@ -200,7 +206,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   refreshSessions: async () => {
     const sessions = await window.coast.sessions.list()
-    set({ sessions })
+    if (get().authStatus === 'authenticated') set({ sessions })
   },
 
   newSession: async () => {
@@ -222,6 +228,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   removeSession: async (id) => {
+    const run = get().run
+    if (run?.sessionId === id) run.controller.abort()
     const sessions = await window.coast.sessions.remove(id)
     if (get().authStatus !== 'authenticated') return
     set((state) => ({
@@ -267,14 +275,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const run = get().run
     if (!run || run.stage === 'sending' || run.stage === 'stopping') return
     set({ run: { ...run, stage: 'stopping' } })
-    try {
-      await window.coast.chat.abort(run.id)
-    } catch {
-      const current = get().run
-      if (current?.id === run.id) {
-        set({ run: { ...current, stage: run.stage }, notice: { type: 'error', text: '无法停止，请重试。' } })
-      }
-    }
+    run.controller.abort()
   },
 
   patchSettings: async (patch) => {
@@ -351,8 +352,10 @@ async function startRun(
   set: (patch: Partial<AppState>) => void,
   input: { text: string } | { retry: true }
 ): Promise<void> {
-  if (get().run) return
+  if (get().run || get().authStatus !== 'authenticated') return
   const id = crypto.randomUUID()
+  const controller = new AbortController()
+  const attachments = get().attachments
   let session = get().activeSession
   const request = navigation
   const draft = 'text' in input && input.text === get().draft ? input.text : ''
@@ -360,6 +363,7 @@ async function startRun(
   set({
     run: {
       id,
+      controller,
       sessionId: session?.id ?? null,
       stage: 'sending',
       text: '',
@@ -378,6 +382,7 @@ async function startRun(
       set({
         run: {
           id,
+          controller,
           sessionId: session.id,
           stage: 'sending',
           text: '',
@@ -391,13 +396,38 @@ async function startRun(
       ? {
           text: input.text,
           sessionId: session.id,
-          runId: id,
-          files: get().attachments.length ? get().attachments : undefined
+          files: attachments
         }
-      : { retry: true, sessionId: session.id, runId: id }
-    const result = await window.coast.chat.send(payload)
-    if (!result.ok) throw new Error(result.error || '消息发送失败。')
-    if ('text' in input) set({ attachments: [] })
+      : { retry: true, sessionId: session.id }
+    const prepared = await window.coast.chat.prepare(payload)
+    const emit = get().handleEvent
+    if ('text' in input && get().run?.id === id && get().attachments === attachments) {
+      set({ attachments: [] })
+    }
+    emit({ type: 'run:start', runId: id, session: prepared.session })
+    const result = await runAssistant(id, prepared, controller, emit)
+    let completed: Session | null
+    let persistenceError: string | undefined
+    try {
+      completed = await window.coast.chat.complete(result)
+    } catch {
+      const reply: ChatMessage = {
+        id: crypto.randomUUID(),
+        role: 'assistant',
+        createdAt: Date.now(),
+        content: result.content,
+        status: result.status,
+        error: result.error,
+        metrics: result.metrics
+      }
+      completed = { ...prepared.session, messages: [...prepared.session.messages, reply] }
+      persistenceError = '这轮回复未能保存到磁盘，关闭应用前可以先复制内容。'
+    }
+    if (!completed) {
+      if (get().run?.id === id) set({ run: null })
+      return
+    }
+    emit({ type: 'run:end', runId: id, session: completed, persistenceError })
   } catch (error) {
     if (get().run?.id !== id) return
     set({

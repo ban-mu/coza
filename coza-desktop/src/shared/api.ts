@@ -1,10 +1,8 @@
 import type {
-  AgentEvent,
   AppSettings,
-  AuthSession,
+  ChatResult,
   FileNode,
-  NetLogEntry,
-  RagDocMeta,
+  PreparedChat,
   SendPayload,
   Session,
   SessionMeta,
@@ -39,8 +37,6 @@ export interface RecentWorkspaceInfo {
  * 设计原则：
  *   - 渲染进程永远不直接接触 Node API（fs / child_process 等）。
  *   - 所有方法返回 Promise（IPC invoke 天然异步）。
- *   - 订阅类方法（onEvent / onRequest）返回 unsubscribe 函数，
- *     需在组件卸载时调用，避免内存泄漏。
  *   - 按功能域分组命名，和 shared/ipc.ts 的通道常量一一对应。
  */
 export interface CoastApi {
@@ -65,17 +61,10 @@ export interface CoastApi {
     save(patch: Partial<AppSettings>): Promise<AppSettings>
   }
 
-  /**
-   * 统一企业网关认证。JWT 只保存在主进程 safeStorage，
-   * 渲染层只能得到用户资料与到期时间，不能读取令牌或配置厂商 Key。
-   */
+  /** 网关 JWT 的本机持久化，由主进程使用 safeStorage。 */
   auth: {
-    login(payload: { username: string; password: string }): Promise<AuthSession>
-    session(): Promise<AuthSession | null>
-    logout(): Promise<void>
-    onUnauthorized(
-      listener: (payload: { reason?: string; message?: string }) => void
-    ): () => void
+    getToken(): Promise<string>
+    setToken(token: string): Promise<void>
   }
 
   /** 工作区（主进程弹系统目录选择框，渲染进程无法直接访问文件系统） */
@@ -96,35 +85,15 @@ export interface CoastApi {
     remove(id: string): Promise<SessionMeta[]> // 返回删除后的列表
   }
 
+  /** 对话所需的本地文件读取及会话持久化。 */
   chat: {
-    send(payload: SendPayload): Promise<{ ok: boolean; error?: string }>
-    abort(runId: string): Promise<boolean>
-    onEvent(listener: (event: AgentEvent) => void): () => void
-  }
-
-  /** 企业知识库：切分、向量化、召回均在 coza-server，客户端只负责上传与展示 */
-  rag: {
-    list(): Promise<RagDocMeta[]>
-    /** 弹系统文件选择框，上传文档到服务端并等待入库完成 */
-    import(): Promise<{ ok: boolean; message: string; docs: RagDocMeta[] }>
-    remove(id: string): Promise<RagDocMeta[]>
-    clear(): Promise<RagDocMeta[]>
+    prepare(payload: SendPayload): Promise<PreparedChat>
+    complete(result: ChatResult): Promise<Session | null>
   }
 
   /** 长期记忆（用户偏好 / 项目背景），由服务端用于组装对话上下文 */
   memory: {
     get(): Promise<string>
     save(text: string): Promise<boolean>
-  }
-
-  /**
-   * 开发调试：主进程网络请求记录。
-   * 生产构建下 list 返回空数组、不采集也不写文件。
-   */
-  netlog: {
-    list(): Promise<NetLogEntry[]>
-    clear(): Promise<void>
-    /** 请求新建/更新时推送（同一 id 会多次推送，按 id 合并） */
-    onEntry(listener: (entry: NetLogEntry) => void): () => void
   }
 }

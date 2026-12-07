@@ -1,14 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { NetLogEntry } from '@shared/types'
+import { clearNetLog, netLogList, onNetLogEntry } from '../../lib/netlog'
 
 /**
- * 开发调试抽屉：展示主进程采集的网络请求。
- *
- * 主进程的 fetch 不经过渲染进程网络栈，DevTools 的 Network 面板看不到，
- * 这里用主进程推送的记录模拟一个精简版 Network：入参、状态码、首字节/总耗时、SSE 帧数、响应预览。
- *
- * 仅在开发模式（渲染层由 dev server 以 http:// 提供）挂载；生产构建走 file://，不会渲染。
+ * 开发调试抽屉：展示渲染进程的请求耗时、SSE 帧数和回复预览。
  */
 export function DebugPanel() {
   const [open, setOpen] = useState(false)
@@ -17,11 +13,8 @@ export function DebugPanel() {
 
   useEffect(() => {
     if (!open) return
-    let alive = true
-    void window.coast.netlog.list().then((items) => {
-      if (alive) setEntries(items)
-    })
-    const off = window.coast.netlog.onEntry((entry) => {
+    setEntries(netLogList())
+    return onNetLogEntry((entry) => {
       setEntries((prev) => {
         const index = prev.findIndex((item) => item.id === entry.id)
         if (index === -1) {
@@ -33,10 +26,6 @@ export function DebugPanel() {
         return next
       })
     })
-    return () => {
-      alive = false
-      off()
-    }
   }, [open])
 
   const active = useMemo(
@@ -63,7 +52,7 @@ export function DebugPanel() {
           cursor: 'pointer',
           boxShadow: '0 2px 8px rgba(0,0,0,0.08)'
         }}
-        title="主进程网络请求（仅开发模式）"
+        title="渲染进程网络请求（仅开发模式）"
       >
         调试 {entries.length ? `· ${entries.length}` : ''}
       </button>
@@ -96,13 +85,13 @@ export function DebugPanel() {
               borderBottom: '1px solid #e6e1d9'
             }}
           >
-            <strong style={{ fontSize: 13 }}>主进程网络请求</strong>
+            <strong style={{ fontSize: 13 }}>渲染进程网络请求</strong>
             <span style={{ color: '#a09a91' }}>入参 / 出参 / 耗时（仅开发模式）</span>
             <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
               <button
                 type="button"
                 onClick={() => {
-                  void window.coast.netlog.clear()
+                  clearNetLog()
                   setEntries([])
                   setActiveId(null)
                 }}

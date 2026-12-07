@@ -56,7 +56,3 @@ export function getGatewayToken(): string {
   }
   return ''
 }
-
-export function clearGatewayToken(): void {
-  setGatewayToken('')
-}

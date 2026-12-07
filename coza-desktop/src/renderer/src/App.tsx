@@ -8,11 +8,9 @@ import { SettingsPanel } from './components/SettingsPanel'
 import { FilePreview } from './components/FilePreview'
 import { LoginPage } from './components/LoginPage'
 import { DebugPanel } from './components/DebugPanel'
+import { onUnauthorized } from './api/request.js'
 import { useAppStore } from './store/appStore'
 import styles from './App.module.less'
-
-/** 开发模式：渲染层由 dev server 以 http:// 提供；生产构建走 file:// */
-const isDev = location.protocol === 'http:'
 
 export default function App() {
 
@@ -20,7 +18,6 @@ export default function App() {
   const authStatus = useAppStore((state) => state.authStatus)
   const bootstrap = useAppStore((state) => state.bootstrap)
   const handleUnauthorized = useAppStore((state) => state.handleUnauthorized)
-  const handleEvent = useAppStore((state) => state.handleEvent)
   const activeSession = useAppStore((state) => state.activeSession)
   const running = useAppStore((state) => Boolean(state.run && (!state.run.sessionId || state.run.sessionId === state.activeSession?.id)))
   const settingsOpen = useAppStore((state) => state.settingsOpen)
@@ -29,15 +26,10 @@ export default function App() {
   const pickWorkspace = useAppStore((state) => state.pickWorkspace)
 
   useEffect(() => {
-    const offUnauthorized = window.coast.auth.onUnauthorized(handleUnauthorized)
+    const offUnauthorized = onUnauthorized(handleUnauthorized)
     void bootstrap()
     return offUnauthorized
   }, [bootstrap, handleUnauthorized])
-
-  useEffect(() => {
-    if (authStatus !== 'authenticated') return
-    return window.coast.chat.onEvent(handleEvent)
-  }, [authStatus, handleEvent])
 
   if (authStatus === 'checking') {
     return (
@@ -92,7 +84,7 @@ export default function App() {
 
       {settingsOpen && <SettingsPanel />}
       <FilePreview />
-      {isDev && <DebugPanel />}
+      {import.meta.env.DEV && <DebugPanel />}
 
       {notice && (
         <div className={`${styles.toast} ${notice.type === 'error' ? styles.error : ''}`}>

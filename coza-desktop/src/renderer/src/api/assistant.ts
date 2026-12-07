@@ -1,16 +1,7 @@
 import { ASSISTANT_INPUT_LIMIT } from '@shared/types'
-import type { AssistantStage, RunMetrics } from '@shared/types'
-import { beginNetLog } from './netlog'
-
-export const GATEWAY_ORIGIN = 'http://127.0.0.1:8787'
-
-type AssistantRequest = {
-  message: string
-  history: Array<{ role: 'user' | 'assistant'; content: string }>
-  memory: string
-  /** false 时服务端不检索知识库、不绑定工具，直接走模型 */
-  useRag: boolean
-}
+import type { AssistantRequest, AssistantStage, RunMetrics } from '@shared/types'
+import { beginNetLog } from '../lib/netlog'
+import { GATEWAY_ORIGIN, gatewayAuthorization, invalidateGatewayToken } from './request.js'
 
 type StreamEvent =
   | { type: 'status'; stage: AssistantStage }
@@ -19,7 +10,7 @@ type StreamEvent =
   | { type: 'metrics'; metrics: RunMetrics }
 
 export class AssistantRequestError extends Error {
-  constructor(message: string, readonly status?: number) {
+  constructor(message: string, readonly retryable = false) {
     super(message)
   }
 }
@@ -37,7 +28,9 @@ async function* readFrames(body: ReadableStream<Uint8Array>): AsyncGenerator<str
   let buffer = ''
   try {
     while (true) {
-      const { done, value } = await reader.read()
+      const { done, value } = await reader.read().catch(() => {
+        throw new AssistantRequestError('回复连接中断，请重试。', true)
+      })
       if (done) break
       buffer += decoder.decode(value, { stream: true })
       let match = delimiter.exec(buffer)
@@ -81,46 +74,53 @@ function previewArgs(args: unknown): string {
 
 export async function streamAssistant(
   request: AssistantRequest,
-  token: string,
   signal: AbortSignal,
   onEvent: (event: StreamEvent) => void
 ): Promise<void> {
+  const authorization = gatewayAuthorization()
+  const url = GATEWAY_ORIGIN + '/v1/assistant/stream'
+  const body = JSON.stringify(request)
   // 开发模式下记录请求明细（生产构建内部直接 no-op）
   const trace = beginNetLog({
     label: '助手对话',
     method: 'POST',
-    url: GATEWAY_ORIGIN + '/v1/assistant/stream',
-    requestBody: JSON.stringify(request)
+    url,
+    requestBody: body
   })
 
   let response: Response
   try {
-    response = await fetch(GATEWAY_ORIGIN + '/v1/assistant/stream', {
+    response = await fetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+      headers: { 'content-type': 'application/json', accept: 'text/event-stream', authorization },
       signal,
-      body: JSON.stringify(request)
+      body
     })
   } catch (error) {
     trace.fail(error)
-    throw new AssistantRequestError('无法连接企业网关，请检查网络后重试。')
+    throw new AssistantRequestError('无法连接企业网关，请检查网络后重试。', true)
   }
 
   trace.respond(response.status)
 
   if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
     void response.body?.cancel().catch(() => {})
-    trace.finish()
+    if (response.status === 401) invalidateGatewayToken(authorization)
     const message = response.status === 429
       ? '账号额度已用完，请联系管理员。'
-      : '助手服务暂时不可用，请重试。'
-    throw new AssistantRequestError(message, response.status)
+      : response.status === 401
+        ? '登录已过期，请重新登录。'
+        : '助手服务暂时不可用，请重试。'
+    const error = new AssistantRequestError(message, [408, 502, 503, 504].includes(response.status))
+    trace.fail(error)
+    throw error
   }
 
   let hasText = false
+  const encoder = new TextEncoder()
   try {
     for await (const frame of readFrames(response.body)) {
-      trace.chunk(frame.length)
+      trace.chunk(encoder.encode(frame).byteLength)
       let event: Record<string, unknown>
       try {
         const parsed = JSON.parse(frame)
@@ -169,5 +169,5 @@ export async function streamAssistant(
     throw error
   }
   trace.fail(new Error('回复连接提前中断'))
-  throw new Error('回复连接提前中断，请重试。')
+  throw new AssistantRequestError('回复连接提前中断，请重试。', true)
 }

@@ -5,13 +5,9 @@
  *      避免在 preload / main 两侧手写字符串导致拼写不一致。
  *
  * 使用方式：
- *   - 主进程：ipcMain.handle(IPC.chatSend, handler)
- *   - preload：ipcRenderer.invoke(IPC.chatSend, ...)
+ *   - 主进程：ipcMain.handle(IPC.chatPrepare, handler)
+ *   - preload：ipcRenderer.invoke(IPC.chatPrepare, ...)
  *   - 常量名用大驼峰，值用 `领域:动作` 格式，便于按域分组。
- *
- * 通信模式（两种）：
- *   1. 请求-响应：invoke / handle（一次性，有返回值）
- *   2. 事件推送：send / on（单向流式，如模型增量 token、审批请求）
  */
 export const IPC = {
   /* ===== 窗口控制 ===== */
@@ -26,11 +22,9 @@ export const IPC = {
   settingsGet: 'settings:get',              // 读取 settings.json
   settingsSave: 'settings:save',           // 合并写入 settings.json
 
-  /* ===== 模型供应商 ===== */
-  authLogin: 'auth:login',                  // 固定企业网关账号密码登录
-  authSession: 'auth:session',              // 恢复并校验安全存储中的会话
-  authLogout: 'auth:logout',                // 主动退出并清除网关 JWT
-  authUnauthorized: 'auth:unauthorized',    // 【事件推送】JWT 到期或请求返回 401
+  /* ===== 网关凭据的本机存储 ===== */
+  authTokenGet: 'auth:token:get',
+  authTokenSet: 'auth:token:set',
 
   /* ===== 工作区 ===== */
   workspacePick: 'workspace:pick',          // 弹出系统目录选择框
@@ -44,25 +38,11 @@ export const IPC = {
   sessionGet: 'session:get',                // 读取单个会话完整内容
   sessionDelete: 'session:delete',          // 删除会话
 
-  /* ===== 对话 / Agent 运行 ===== */
-  chatSend: 'chat:send',                    // 发起一次对话（触发 Agent 循环）
-  chatAbort: 'chat:abort',                  // 中断当前生成
-  chatEvent: 'chat:event',                  // 【事件推送】流式输出、工具调用、运行状态
-
-  /* ===== MCP 服务 ===== */
-
-  /* ===== 企业知识库（服务端 RAG） ===== */
-  ragList: 'rag:list',                      // 知识库文档列表（coza-server）
-  ragImport: 'rag:import',                  // 选择本地文档并上传到 coza-server 入库
-  ragRemove: 'rag:remove',                  // 删除单个文档
-  ragClear: 'rag:clear',                    // 清空知识库
+  /* ===== 对话的本地上下文与持久化 ===== */
+  chatPrepare: 'chat:prepare',
+  chatComplete: 'chat:complete',
 
   /* ===== 长期记忆 ===== */
   memoryGet: 'memory:get',                  // 读取长期记忆文本
-  memorySave: 'memory:save',                // 保存长期记忆文本
-
-  /* ===== 开发调试：主进程网络请求记录 ===== */
-  netLogList: 'netlog:list',                // 读取已采集的请求记录
-  netLogClear: 'netlog:clear',              // 清空记录
-  netLogEvent: 'netlog:event'               // 【事件推送】有新的/更新的请求记录
+  memorySave: 'memory:save'                 // 保存长期记忆文本
 } as const
