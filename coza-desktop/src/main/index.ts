@@ -1,4 +1,5 @@
 import { app, BrowserWindow } from 'electron'
+import { registerAppProtocol } from './appProtocol'
 import { registerIpc } from './ipc'
 import { createMainWindow } from './window'
 
@@ -13,6 +14,7 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   app.whenReady().then(() => {
+    if (!process.env.ELECTRON_RENDERER_URL) registerAppProtocol()
     registerIpc()
     createMainWindow()
 

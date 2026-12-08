@@ -1,6 +1,6 @@
 import { memo, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { parseMarkdownBlocks } from '../../lib/streamingMarkdown'
+import { parseMarkdownBlocks } from '@/tool/streamingMarkdown'
 import styles from '../ChatView/index.module.less'
 
 const INLINE = /(\*\*[^*]+\*\*|`[^`]+`)/g

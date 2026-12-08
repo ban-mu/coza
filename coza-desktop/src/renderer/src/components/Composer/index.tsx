@@ -1,24 +1,27 @@
 import { ASSISTANT_INPUT_LIMIT } from '@shared/types'
 import { Icon } from '../Icon'
-import { useAppStore } from '../../store/appStore'
+import { useAppStore } from '@/store/appStore'
+import { startChat } from '@/tool/startChat'
 import styles from './index.module.less'
 
 export function Composer({ variant = 'chat' }: { variant?: 'hero' | 'chat' }) {
   const text = useAppStore((state) => state.draft)
-  const setText = useAppStore((state) => state.setDraft)
   const runStage = useAppStore((state) => state.run?.stage)
   const workspaceRoot = useAppStore((state) => state.activeSession?.workspaceRoot ?? state.settings?.workspaceRoot)
   const useKnowledgeBase = useAppStore((state) => state.settings?.useKnowledgeBase ?? true)
   const attachments = useAppStore((state) => state.attachments)
-  const removeAttachment = useAppStore((state) => state.removeAttachment)
-  const send = useAppStore((state) => state.send)
-  const abort = useAppStore((state) => state.abort)
   const pickWorkspace = useAppStore((state) => state.pickWorkspace)
   const patchSettings = useAppStore((state) => state.patchSettings)
   const workspaceName = workspaceRoot?.split(/[\\/]/).filter(Boolean).pop()
   const tooLong = text.length > ASSISTANT_INPUT_LIMIT
   const submit = () => {
-    if (text.trim() && !tooLong && !runStage) void send(text)
+    if (text.trim() && !tooLong) void startChat({ text })
+  }
+  const stop = () => {
+    const { run } = useAppStore.getState()
+    if (!run || run.stage === 'sending' || run.stage === 'stopping') return
+    useAppStore.setState({ run: { ...run, stage: 'stopping' } })
+    run.controller.abort()
   }
 
   return (
@@ -32,7 +35,9 @@ export function Composer({ variant = 'chat' }: { variant?: 'hero' | 'chat' }) {
               <button
                 className={styles.attachmentRemove}
                 title="移除引用"
-                onClick={() => removeAttachment(file.path)}
+                onClick={() => useAppStore.setState((state) => ({
+                  attachments: state.attachments.filter((item) => item.path !== file.path)
+                }))}
               >
                 ×
               </button>
@@ -46,7 +51,7 @@ export function Composer({ variant = 'chat' }: { variant?: 'hero' | 'chat' }) {
         rows={variant === 'hero' ? 2 : 1}
         aria-label="发送给 Coast 助手的消息"
         placeholder="输入问题，Enter 发送，Shift+Enter 换行"
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => useAppStore.setState({ draft: event.target.value })}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
             event.preventDefault()
@@ -74,7 +79,7 @@ export function Composer({ variant = 'chat' }: { variant?: 'hero' | 'chat' }) {
             aria-label="停止生成"
             title="停止生成"
             disabled={runStage === 'sending' || runStage === 'stopping'}
-            onClick={() => void abort()}
+            onClick={stop}
           >
             <Icon name="stop" size={13} />
           </button>

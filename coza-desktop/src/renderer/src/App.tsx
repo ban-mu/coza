@@ -1,35 +1,45 @@
 import { useEffect } from 'react'
-import { ChatView } from './components/ChatView'
-import { Home } from './components/Home'
-import { Icon } from './components/Icon'
-import { Sidebar } from './components/Sidebar'
 import { TitleBar } from './components/TitleBar'
-import { SettingsPanel } from './components/SettingsPanel'
-import { FilePreview } from './components/FilePreview'
-import { LoginPage } from './components/LoginPage'
-import { DebugPanel } from './components/DebugPanel'
-import { onUnauthorized } from './api/request.js'
-import { useAppStore } from './store/appStore'
+import { HomePage } from '@/pages/Home'
+import { LoginPage } from '@/pages/Login'
+import { Finance } from '@/pages/Finance'
+import { useHashRoute } from './router/useHashRoute'
+import { restoreSession } from '@/tool/bootstrap'
+import { onUnauthorized } from '@/api/request.js'
+import { useAppStore } from '@/store/appStore'
 import styles from './App.module.less'
 
 export default function App() {
-
-  const ready = useAppStore((state) => state.ready)
   const authStatus = useAppStore((state) => state.authStatus)
-  const bootstrap = useAppStore((state) => state.bootstrap)
-  const handleUnauthorized = useAppStore((state) => state.handleUnauthorized)
-  const activeSession = useAppStore((state) => state.activeSession)
-  const running = useAppStore((state) => Boolean(state.run && (!state.run.sessionId || state.run.sessionId === state.activeSession?.id)))
-  const settingsOpen = useAppStore((state) => state.settingsOpen)
-  const notice = useAppStore((state) => state.notice)
-  const clearNotice = useAppStore((state) => state.clearNotice)
-  const pickWorkspace = useAppStore((state) => state.pickWorkspace)
+  const { path, navigate } = useHashRoute()
 
+  // 启动时恢复登录态（全局，只做一次）
   useEffect(() => {
-    const offUnauthorized = onUnauthorized(handleUnauthorized)
-    void bootstrap()
+    const { getState, setState } = useAppStore
+    const offUnauthorized = onUnauthorized(({ message }) => {
+      getState().resetAuth(message)
+    })
+    void restoreSession().then((session) => {
+      if (getState().authStatus !== 'checking') return
+      if (session) setState({ authStatus: 'authenticated', authSession: session, authNotice: null })
+      else getState().resetAuth()
+    }).catch((error) => {
+      if (getState().authStatus === 'checking') {
+        getState().resetAuth(error instanceof Error ? error.message : '暂时无法连接企业网关')
+      }
+    })
     return offUnauthorized
-  }, [bootstrap, handleUnauthorized])
+  }, [])
+
+  // 路由鉴权守卫：未登录只能停在 /login，已登录不留在 /login
+  useEffect(() => {
+    if (authStatus === 'checking') return
+    if (authStatus === 'unauthenticated' && path !== '/login') {
+      navigate('/login')
+    } else if (authStatus === 'authenticated' && path === '/login') {
+      navigate('/')
+    }
+  }, [authStatus, path, navigate])
 
   if (authStatus === 'checking') {
     return (
@@ -40,60 +50,10 @@ export default function App() {
     )
   }
 
-  if (authStatus === 'unauthenticated') {
-    return (
-      <div className={styles.shell}>
-        <TitleBar simplified />
-        <LoginPage />
-      </div>
-    )
-  }
+  // 未登录：无论 URL 是什么都渲染登录页（守卫会把 hash 同步到 /login）
+  if (authStatus === 'unauthenticated') return <LoginPage />
 
-  const workspaceRoot = activeSession?.workspaceRoot ?? null
-  const workspaceName = workspaceRoot
-    ? workspaceRoot.split(/[\\/]/).filter(Boolean).pop()
-    : null
-  const hasThread = (activeSession?.messages.length ?? 0) > 0 || running
-
-  return (
-    <div className={styles.shell}>
-      <TitleBar />
-      <div className={styles.body}>
-        <Sidebar />
-        <main className={styles.main}>
-          <div className={styles.topbar}>
-            <span className={styles.assistantTitle}>Coast 助手</span>
-
-            <div className={styles.topRight}>
-              <button className={styles.workspaceChip} onClick={() => void pickWorkspace()}>
-                <Icon name="folder" size={13} />
-                <span className={styles.chipText}>{workspaceName ?? '选择主工作区'}</span>
-              </button>
-            </div>
-          </div>
-
-          {!ready ? (
-            <div className={styles.loading}>正在加载…</div>
-          ) : hasThread ? (
-            <ChatView />
-          ) : (
-            <Home />
-          )}
-        </main>
-      </div>
-
-      {settingsOpen && <SettingsPanel />}
-      <FilePreview />
-      {import.meta.env.DEV && <DebugPanel />}
-
-      {notice && (
-        <div className={`${styles.toast} ${notice.type === 'error' ? styles.error : ''}`}>
-          <span>{notice.text}</span>
-          <button className={styles.toastClose} onClick={clearNotice} title="关闭">
-            <Icon name="close" size={13} />
-          </button>
-        </div>
-      )}
-    </div>
-  )
+  // 已登录：按路由切换
+  if (path === '/finance') return <Finance />
+  return <HomePage />
 }

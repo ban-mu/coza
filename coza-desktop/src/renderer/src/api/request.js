@@ -1,10 +1,8 @@
 import axios from 'axios'
-import { beginNetLog } from '../lib/netlog'
-
-export const GATEWAY_ORIGIN = 'http://127.0.0.1:8787'
+import { GATEWAY_PREFIX } from '@shared/gateway'
 
 const client = axios.create({
-  baseURL: GATEWAY_ORIGIN,
+  baseURL: GATEWAY_PREFIX,
   timeout: 30_000
 })
 
@@ -58,46 +56,68 @@ export class RequestError extends Error {
   }
 }
 
+/** @typedef {Omit<import('axios').AxiosRequestConfig, 'method' | 'data' | 'url' | 'baseURL'> & { authenticated?: boolean, fallback?: string }} RequestOptions */
+
 /**
  * @template T
  * @param {string} path
- * @param {import('axios').AxiosRequestConfig & { authenticated?: boolean, label?: string, fallback?: string }} [options]
+ * @param {RequestOptions & Pick<import('axios').AxiosRequestConfig, 'method' | 'data'>} options
  * @returns {Promise<T>}
  */
-export async function request(path, options = {}) {
+async function request(path, options) {
   const {
     authenticated = true,
-    label = path,
     fallback = '请求失败',
     ...config
   } = options
   const authorization = authenticated ? gatewayAuthorization() : undefined
-  const trace = beginNetLog({
-    label,
-    method: config.method?.toUpperCase() ?? 'GET',
-    url: GATEWAY_ORIGIN + path
-  })
   try {
     const response = await client.request({
       ...config,
       url: path,
       headers: { ...config.headers, ...(authorization && { authorization }) }
     })
-    trace.respond(response.status)
-    trace.finish()
     return response.data
   } catch (error) {
     const response = axios.isAxiosError(error) ? error.response : undefined
-    if (response) trace.respond(response.status)
     if (response?.status === 401) invalidateGatewayToken(authorization)
     const detail = response?.data?.detail || response?.data?.error?.message
-    const failure = new RequestError(
+    throw new RequestError(
       response
         ? (typeof detail === 'string' ? detail : `${fallback}（HTTP ${response.status}）`)
         : '无法连接企业网关，请检查 coza-gateway 后重试。',
       response?.status
     )
-    trace.fail(failure)
-    throw failure
   }
+}
+
+/**
+ * @template T
+ * @param {string} path
+ * @param {RequestOptions} [options]
+ * @returns {Promise<T>}
+ */
+export function get(path, options) {
+  return request(path, { ...options, method: 'GET' })
+}
+
+/**
+ * @template T
+ * @param {string} path
+ * @param {unknown} [data]
+ * @param {RequestOptions} [options]
+ * @returns {Promise<T>}
+ */
+export function post(path, data, options) {
+  return request(path, { ...options, method: 'POST', data })
+}
+
+/**
+ * @template T
+ * @param {string} path
+ * @param {RequestOptions} [options]
+ * @returns {Promise<T>}
+ */
+export function del(path, options) {
+  return request(path, { ...options, method: 'DELETE' })
 }

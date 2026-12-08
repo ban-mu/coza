@@ -1,5 +1,6 @@
 import { BrowserWindow, screen, shell } from 'electron'
 import { join } from 'node:path'
+import { APP_URL } from './appProtocol'
 
 export function createMainWindow(): BrowserWindow {
   const workArea = screen.getPrimaryDisplay().workAreaSize
@@ -47,7 +48,7 @@ export function createMainWindow(): BrowserWindow {
   if (process.env.ELECTRON_RENDERER_URL) {
     void win.loadURL(process.env.ELECTRON_RENDERER_URL)
   } else {
-    void win.loadFile(join(__dirname, '../renderer/index.html'))
+    void win.loadURL(APP_URL)
   }
 
   return win

@@ -1,9 +1,12 @@
 import { Icon } from '../Icon'
 import { FileTree } from '../FileTree'
-import { useAppStore } from '../../store/appStore'
+import { useAppStore } from '@/store/appStore'
+import { useHashRoute } from '@/router/useHashRoute'
+import { setRequestToken } from '@/api/request.js'
 import styles from './index.module.less'
 
-export function Sidebar() {
+export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
+  const { navigate } = useHashRoute()
   const sessions = useAppStore((state) => state.sessions)
   const authSession = useAppStore((state) => state.authSession)
   const activeSession = useAppStore((state) => state.activeSession)
@@ -12,10 +15,18 @@ export function Sidebar() {
   const openSession = useAppStore((state) => state.openSession)
   const removeSession = useAppStore((state) => state.removeSession)
   const pickWorkspace = useAppStore((state) => state.pickWorkspace)
-  const setSettingsOpen = useAppStore((state) => state.setSettingsOpen)
-  const logout = useAppStore((state) => state.logout)
   const user = authSession?.user
   const displayName = user?.displayName || user?.username || 'Coast 用户'
+  const signOut = async (): Promise<void> => {
+    const { resetAuth } = useAppStore.getState()
+    resetAuth()
+    try {
+      setRequestToken('')
+      await window.coast.auth.setToken('')
+    } catch (error) {
+      useAppStore.setState({ authNotice: error instanceof Error ? error.message : '无法清除已保存的登录凭据' })
+    }
+  }
 
   return (
     <aside className={styles.sidebar}>
@@ -87,13 +98,17 @@ export function Sidebar() {
           <span className={styles.avatar}>{displayName.slice(0, 1).toUpperCase()}</span>
           <span className={styles.userName}>{displayName}</span>
         </div>
-        <button className={styles.footerBtn} title="设置" onClick={() => setSettingsOpen(true)}>
+        <button className={styles.footerBtn} title="设置" onClick={onOpenSettings}>
           <Icon name="settings" size={15} />
+        </button>
+        <button className={styles.workspaceChip} onClick={() => navigate('/finance')} title="SPA 路由测试">
+          <Icon name="folder" size={13} />
+          <span className={styles.chipText}>财务</span>
         </button>
         <button
           className={`${styles.footerBtn} ${styles.logoutBtn}`}
           title="退出登录"
-          onClick={() => void logout()}
+          onClick={() => void signOut()}
         >
           退出
         </button>

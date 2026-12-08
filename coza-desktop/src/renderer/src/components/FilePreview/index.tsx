@@ -17,9 +17,18 @@ function escapeHtml(value: string): string {
 
 export function FilePreview() {
   const preview = useAppStore((state) => state.preview)
-  const closePreview = useAppStore((state) => state.closePreview)
-  const referencePreview = useAppStore((state) => state.referencePreview)
   const attachments = useAppStore((state) => state.attachments)
+  const referenced = Boolean(preview && attachments.some((file) => file.path === preview.path))
+
+  const referenceFile = () => {
+    if (!preview || referenced) return
+    if (attachments.length >= 5) {
+      useAppStore.setState({ notice: { type: 'error', text: '单轮最多引用 5 个文件' } })
+      return
+    }
+    const { path, name, size } = preview
+    useAppStore.setState({ attachments: [...attachments, { path, name, size }] })
+  }
 
   const html = useMemo(() => {
     if (!preview) return ''
@@ -41,7 +50,8 @@ export function FilePreview() {
   return (
     <Drawer
       open={Boolean(preview)}
-      onClose={closePreview}
+      onClose={() => useAppStore.setState({ preview: null })}
+      rootClassName={styles.drawer}
       placement="right"
       width="min(760px, 62vw)"
       title={
@@ -56,10 +66,10 @@ export function FilePreview() {
         <Button
           size="small"
           type="primary"
-          disabled={!preview || attachments.some((file) => file.path === preview.path)}
-          onClick={referencePreview}
+          disabled={!preview || referenced}
+          onClick={referenceFile}
         >
-          {preview && attachments.some((file) => file.path === preview.path) ? '已引用' : '引用到对话'}
+          {referenced ? '已引用' : '引用到对话'}
         </Button>
       }
       styles={{ body: { padding: 0, display: 'flex', flexDirection: 'column', minHeight: 0 } }}

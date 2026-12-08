@@ -27,7 +27,7 @@ npm ci
 npm run dev
 ```
 
-Electron 窗口会打开。使用网关初始化的体验账号登录，即 `SEED_USERNAME` 和 `SEED_PASSWORD` 对应的账号。默认网关地址 `http://127.0.0.1:8787` 由 [request.js](src/renderer/src/api/request.js) 定义，并在 [index.html](src/renderer/index.html) 的 CSP 中放行。Vite 开发页面由 Electron 加载，桌面功能依赖 preload 提供的 `window.coast`。
+Electron 窗口会打开。使用网关初始化的体验账号登录，即 `SEED_USERNAME` 和 `SEED_PASSWORD` 对应的账号。Vite 开发页面由 Electron 加载，桌面功能依赖 preload 提供的 `window.coast`。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -51,13 +51,20 @@ Electron 窗口会打开。使用网关初始化的体验账号登录，即 `SEE
 ## 请求链路与调试
 
 ```text
-React → coza-gateway POST /v1/assistant/stream → coza-server POST /api/assistant/stream
+React → POST /gateway/v1/assistant/stream → 同源代理 → Gateway → Server
 React → preload / IPC → Electron Main（准备本地上下文、保存会话和凭据）
 ```
 
-登录、会话校验和知识库通过 Axios 请求，统一处理 Bearer JWT、超时和 401。渲染进程在内存中持有调用网关所需的 JWT，主进程负责本机持久化。
+登录、会话校验和知识库通过 Axios 请求，统一处理 Bearer JWT、超时和 401。渲染进程在内存中持有调用网关所需的 JWT，主进程负责本机持久化。业务路径集中在 [api.js](src/renderer/src/api/api.js)。
 
-对话使用 `fetch` 发起带 JSON 和 Bearer JWT 的 POST，直接读取响应的 `ReadableStream`。停止和超时通过 `AbortController` 中断请求，正文到达后的断流会保留已收到的内容。打开 F12 → Network 可查看网关请求，选择 `assistant/stream` 查看 SSE，或在 [assistant.ts](src/renderer/src/api/assistant.ts) 的读流循环观察 `frame`。开发调试抽屉也会在内存中保留近期请求摘要。
+开发时由 [Vite server.proxy](electron.vite.config.ts) 把 `/gateway/*` 转发给网关；构建产物从 `coza://app/` 加载，用 [Electron 协议处理器](src/main/appProtocol.ts) 实现同一路径的转发。两者都移除 `/gateway` 前缀，默认网关为 `http://127.0.0.1:8787`。连接其他机器时，在启动应用前设置网关地址：
+
+```powershell
+$env:COZA_GATEWAY_ORIGIN = 'https://gateway.example.com'
+npm run dev
+```
+
+对话使用 `fetch` 发起带 JSON 和 Bearer JWT 的 POST，读取响应的 `ReadableStream`。停止和超时通过 `AbortController` 中断请求，正文到达后的断流会保留已收到的内容。打开 F12 → Network 可查看 `/gateway` 请求，选择 `assistant/stream` 查看 SSE，或在 [assistant.ts](src/renderer/src/api/assistant.ts) 的读流循环观察 `frame`。
 
 桌面端目前使用助手流与本地会话。持久化 Agent 会话、运行恢复和本地工具回传接口已在后端提供，桌面端尚未接入这条链路。
 

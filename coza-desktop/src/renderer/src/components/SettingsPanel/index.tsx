@@ -10,15 +10,14 @@ import {
 } from 'antd'
 import type { AppInfo } from '@shared/api'
 import type { RagDocMeta } from '@shared/types'
-import { clearRagDocs, listRagDocs, removeRagDoc, uploadRagFiles } from '../../api/knowledge'
+import { clearRagDocs, listRagDocs, removeRagDoc, uploadRagFiles } from './knowledge'
 import { Icon } from '../Icon'
-import { useAppStore } from '../../store/appStore'
+import { useAppStore } from '@/store/appStore'
 import styles from './index.module.less'
 
-export function SettingsPanel() {
+export function SettingsPanel({ onClose }: { onClose: () => void }) {
   const { message } = AntApp.useApp()
   const settings = useAppStore((state) => state.settings)
-  const setSettingsOpen = useAppStore((state) => state.setSettingsOpen)
   const patchSettings = useAppStore((state) => state.patchSettings)
 
   const [info, setInfo] = useState<AppInfo | null>(null)
@@ -79,11 +78,11 @@ export function SettingsPanel() {
   }
 
   return (
-    <div className={styles.mask} onClick={() => setSettingsOpen(false)}>
+    <div className={styles.mask} onClick={onClose}>
       <div className={styles.panel} onClick={(event) => event.stopPropagation()}>
         <div className={styles.head}>
           <span>设置</span>
-          <button className={styles.closeBtn} onClick={() => setSettingsOpen(false)} title="关闭">
+          <button className={styles.closeBtn} onClick={onClose} title="关闭">
             <Icon name="close" size={15} />
           </button>
         </div>

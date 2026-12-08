@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
+import { GATEWAY_PREFIX, gatewayOrigin } from './src/shared/gateway'
 
 /** 共享目录别名：三段都可以用 @shared 指向 src/shared */
 const sharedAlias = { '@shared': resolve(__dirname, 'src/shared') }
@@ -47,6 +48,15 @@ export default defineConfig({
   /* ===== 渲染进程（React + Vite） ===== */
   renderer: {
     root: resolve(__dirname, 'src/renderer'),
+    server: {
+      proxy: {
+        [GATEWAY_PREFIX + '/']: {
+          target: gatewayOrigin(process.env.COZA_GATEWAY_ORIGIN),
+          changeOrigin: true,
+          rewrite: (path) => path.slice(GATEWAY_PREFIX.length)
+        }
+      }
+    },
     resolve: {
       // @ 指向渲染进程源码根目录；@shared 指向共享目录
       alias: { ...sharedAlias, '@': resolve(__dirname, 'src/renderer/src') }

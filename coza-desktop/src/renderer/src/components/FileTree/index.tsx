@@ -1,14 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FileNode } from '@shared/types'
 import { Icon } from '../Icon'
 import { useAppStore } from '../../store/appStore'
 import styles from './index.module.less'
 
-function TreeNode({ node, depth }: { node: FileNode; depth: number }) {
+function TreeNode({ node, depth, onPreview }: {
+  node: FileNode
+  depth: number
+  onPreview: (path: string) => void
+}) {
   const [open, setOpen] = useState(false)
   const [children, setChildren] = useState<FileNode[] | null>(null)
   const [loading, setLoading] = useState(false)
-  const openPreview = useAppStore((state) => state.openPreview)
 
   const toggle = async (): Promise<void> => {
     if (node.type === 'file') return
@@ -32,7 +35,7 @@ function TreeNode({ node, depth }: { node: FileNode; depth: number }) {
         className={styles.node}
         style={{ paddingLeft: 8 + depth * 12 }}
         onClick={() => {
-          if (node.type === 'file') void openPreview(node.path)
+          if (node.type === 'file') onPreview(node.path)
           else void toggle()
         }}
         title={node.path}
@@ -49,7 +52,7 @@ function TreeNode({ node, depth }: { node: FileNode; depth: number }) {
       {open && node.type === 'dir' && (
         <div>
           {children?.map((child) => (
-            <TreeNode key={child.path} node={child} depth={depth + 1} />
+            <TreeNode key={child.path} node={child} depth={depth + 1} onPreview={onPreview} />
           ))}
           {children && !children.length && (
             <div className={styles.empty} style={{ paddingLeft: 22 + depth * 12 }}>
@@ -65,6 +68,29 @@ function TreeNode({ node, depth }: { node: FileNode; depth: number }) {
 export function FileTree({ root }: { root: string | null }) {
   const [nodes, setNodes] = useState<FileNode[]>([])
   const [error, setError] = useState('')
+  const previewRequest = useRef(0)
+
+  const openPreview = async (path: string): Promise<void> => {
+    const { getState, setState } = useAppStore
+    const { authSession, activeSession, preview } = getState()
+    const request = ++previewRequest.current
+    const isCurrent = () => {
+      const state = getState()
+      return previewRequest.current === request &&
+        state.authSession === authSession &&
+        state.activeSession?.id === activeSession?.id &&
+        state.activeSession?.workspaceRoot === activeSession?.workspaceRoot &&
+        state.preview === preview
+    }
+    try {
+      const file = await window.coast.workspace.readFile(path)
+      if (isCurrent()) setState({ preview: file })
+    } catch (error) {
+      if (isCurrent()) {
+        setState({ notice: { type: 'error', text: error instanceof Error ? error.message : '读取文件失败' } })
+      }
+    }
+  }
 
   useEffect(() => {
     let alive = true
@@ -81,6 +107,7 @@ export function FileTree({ root }: { root: string | null }) {
       })
     return () => {
       alive = false
+      previewRequest.current += 1
     }
   }, [root])
 
@@ -90,7 +117,7 @@ export function FileTree({ root }: { root: string | null }) {
   return (
     <div className={styles.tree}>
       {nodes.map((node) => (
-        <TreeNode key={node.path} node={node} depth={0} />
+        <TreeNode key={node.path} node={node} depth={0} onPreview={(path) => void openPreview(path)} />
       ))}
       {!nodes.length && <div className={styles.empty}>(空目录)</div>}
     </div>

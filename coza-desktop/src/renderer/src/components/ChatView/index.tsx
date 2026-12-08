@@ -1,7 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ChatMessage } from '@shared/types'
-import { useSmoothText } from '../../lib/useSmoothText'
-import { useAppStore } from '../../store/appStore'
+import { useSmoothText } from '@/tool/useSmoothText'
+import { useAppStore } from '@/store/appStore'
+import { startChat } from '@/tool/startChat'
 import { Composer } from '../Composer'
 import { Icon } from '../Icon'
 import { RichText } from '../RichText'
@@ -72,7 +73,6 @@ export function ChatView() {
     const run = state.run
     return run && (run.sessionId === null || run.sessionId === state.activeSession?.id) ? run : null
   })
-  const retry = useAppStore((state) => state.retry)
   // 网络到达的文本 → 平滑显示文本；run.id 变化时从头播放
   const display = useSmoothText(run?.text ?? '', Boolean(run), run?.id)
   const [now, setNow] = useState(() => Date.now())
@@ -158,7 +158,7 @@ export function ChatView() {
             </div>
           )}
           {!run && canRetry && (
-            <button className={styles.action} disabled={Boolean(runId)} onClick={() => void retry()}>
+            <button className={styles.action} disabled={Boolean(runId)} onClick={() => void startChat({ retry: true })}>
               重试本轮
             </button>
           )}

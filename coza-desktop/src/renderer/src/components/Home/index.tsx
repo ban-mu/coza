@@ -1,6 +1,6 @@
 import { Composer } from '../Composer'
 import { Icon } from '../Icon'
-import { useAppStore } from '../../store/appStore'
+import { startChat } from '@/tool/startChat'
 import styles from './index.module.less'
 
 const SUGGESTIONS = [
@@ -25,8 +25,6 @@ const SUGGESTIONS = [
 ]
 
 export function Home() {
-  const send = useAppStore((state) => state.send)
-
   return (
     <div className={styles.home}>
       <div className={styles.inner}>
@@ -36,7 +34,7 @@ export function Home() {
         <div className={styles.tryLabel}>试试这些指令</div>
         <div className={styles.cards}>
           {SUGGESTIONS.map((item) => (
-            <button key={item.title} className={styles.card} onClick={() => void send(item.prompt)}>
+            <button key={item.title} className={styles.card} onClick={() => void startChat({ text: item.prompt })}>
               <span className={styles.cardIcon}>
                 <Icon name={item.icon} size={16} />
               </span>

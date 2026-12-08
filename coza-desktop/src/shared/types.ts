@@ -131,32 +131,3 @@ export interface RagDocMeta {
   chars: number
   addedAt: number
 }
-
-/** 渲染进程网络请求调试记录（仅开发模式采集）。 */
-export interface NetLogEntry {
-  id: string
-  /** 业务标签，如「助手对话」「登录」 */
-  label: string
-  method: string
-  url: string
-  /** 请求体（已脱敏、超长截断） */
-  requestBody?: string
-  status?: number
-  ok?: boolean
-  error?: string
-  startedAt: number
-  /** 收到响应头的耗时 */
-  headersMs?: number
-  /** 首个响应数据块（SSE 首字）的耗时 */
-  firstByteMs?: number
-  /** 请求总耗时 */
-  totalMs?: number
-  /** SSE 帧数（普通请求为空） */
-  chunks?: number
-  /** 累计响应字节数 */
-  bytes?: number
-  /** 响应内容预览（截断） */
-  responsePreview?: string
-  /** 请求仍在进行中 */
-  pending?: boolean
-}

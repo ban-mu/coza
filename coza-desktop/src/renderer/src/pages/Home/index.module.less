@@ -1,0 +1,105 @@
+.shell {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: @bg-app;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: @bg-app;
+}
+
+.topbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 32px 0;
+}
+
+.topRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: @text-tertiary;
+  max-width: 42%;
+}
+
+.workspaceChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 13px;
+  border: 1px solid @border;
+  background: @bg-surface;
+  color: @text-secondary;
+  max-width: 100%;
+  overflow: hidden;
+
+  &:hover {
+    border-color: @border-strong;
+    color: @text-primary;
+  }
+}
+
+.chipText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: @text-tertiary;
+  font-size: 13px;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  z-index: 60;
+  max-width: 620px;
+  padding: 10px 14px;
+  border-radius: @radius-md;
+  background: @bg-surface;
+  border: 1px solid @border;
+  box-shadow: @shadow-md;
+  font-size: 12.5px;
+  color: @text-primary;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+
+  &.error {
+    border-color: rgba(180, 68, 47, 0.4);
+    color: @danger;
+  }
+}
+
+.toastClose {
+  color: @text-tertiary;
+
+  &:hover {
+    color: @text-primary;
+  }
+}
+
+.assistantTitle { color: @text-primary; font-weight: 600; }

@@ -1,7 +1,8 @@
 import { ASSISTANT_INPUT_LIMIT } from '@shared/types'
 import type { AssistantRequest, AssistantStage, RunMetrics } from '@shared/types'
-import { beginNetLog } from '../lib/netlog'
-import { GATEWAY_ORIGIN, gatewayAuthorization, invalidateGatewayToken } from './request.js'
+import { GATEWAY_PREFIX } from '@shared/gateway'
+import { api } from '@/api/api.js'
+import { gatewayAuthorization, invalidateGatewayToken } from '@/api/request.js'
 
 type StreamEvent =
   | { type: 'status'; stage: AssistantStage }
@@ -78,30 +79,17 @@ export async function streamAssistant(
   onEvent: (event: StreamEvent) => void
 ): Promise<void> {
   const authorization = gatewayAuthorization()
-  const url = GATEWAY_ORIGIN + '/v1/assistant/stream'
-  const body = JSON.stringify(request)
-  // 开发模式下记录请求明细（生产构建内部直接 no-op）
-  const trace = beginNetLog({
-    label: '助手对话',
-    method: 'POST',
-    url,
-    requestBody: body
-  })
-
   let response: Response
   try {
-    response = await fetch(url, {
+    response = await fetch(GATEWAY_PREFIX + api.assistant.stream, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'text/event-stream', authorization },
       signal,
-      body
+      body: JSON.stringify(request)
     })
-  } catch (error) {
-    trace.fail(error)
+  } catch {
     throw new AssistantRequestError('无法连接企业网关，请检查网络后重试。', true)
   }
-
-  trace.respond(response.status)
 
   if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
     void response.body?.cancel().catch(() => {})
@@ -111,63 +99,51 @@ export async function streamAssistant(
       : response.status === 401
         ? '登录已过期，请重新登录。'
         : '助手服务暂时不可用，请重试。'
-    const error = new AssistantRequestError(message, [408, 502, 503, 504].includes(response.status))
-    trace.fail(error)
-    throw error
+    throw new AssistantRequestError(message, [408, 502, 503, 504].includes(response.status))
   }
 
   let hasText = false
-  const encoder = new TextEncoder()
-  try {
-    for await (const frame of readFrames(response.body)) {
-      trace.chunk(encoder.encode(frame).byteLength)
-      let event: Record<string, unknown>
-      try {
-        const parsed = JSON.parse(frame)
-        if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') throw new Error()
-        event = parsed
-      } catch {
-        throw new Error('收到格式异常的对话数据，请重试。')
-      }
-
-      switch (event.type) {
-        case 'status':
-          if (event.stage === 'preparing' || event.stage === 'generating' || event.stage === 'working') {
-            onEvent({ type: 'status', stage: event.stage })
-          }
-          break
-        case 'delta':
-          if (typeof event.text !== 'string') throw new Error('收到格式异常的回复，请重试。')
-          trace.preview(event.text)
-          hasText ||= Boolean(event.text.trim())
-          onEvent({ type: 'delta', text: event.text })
-          break
-        case 'tool_call':
-          if (typeof event.name === 'string' && event.name) {
-            onEvent({ type: 'tool', name: event.name, args: previewArgs(event.args) })
-          }
-          break
-        case 'metrics': {
-          const metrics = readMetrics(event)
-          if (metrics) onEvent({ type: 'metrics', metrics })
-          break
-        }
-        case 'error':
-          throw new Error(
-            typeof event.code === 'string' && Object.hasOwn(SERVER_ERRORS, event.code)
-              ? SERVER_ERRORS[event.code]
-              : SERVER_ERRORS.generation_failed
-          )
-        case 'done':
-          if (!hasText) throw new Error(SERVER_ERRORS.empty_output)
-          trace.finish()
-          return
-      }
+  for await (const frame of readFrames(response.body)) {
+    let event: Record<string, unknown>
+    try {
+      const parsed = JSON.parse(frame)
+      if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') throw new Error()
+      event = parsed
+    } catch {
+      throw new Error('收到格式异常的对话数据，请重试。')
     }
-  } catch (error) {
-    trace.fail(error)
-    throw error
+
+    switch (event.type) {
+      case 'status':
+        if (event.stage === 'preparing' || event.stage === 'generating' || event.stage === 'working') {
+          onEvent({ type: 'status', stage: event.stage })
+        }
+        break
+      case 'delta':
+        if (typeof event.text !== 'string') throw new Error('收到格式异常的回复，请重试。')
+        hasText ||= Boolean(event.text.trim())
+        onEvent({ type: 'delta', text: event.text })
+        break
+      case 'tool_call':
+        if (typeof event.name === 'string' && event.name) {
+          onEvent({ type: 'tool', name: event.name, args: previewArgs(event.args) })
+        }
+        break
+      case 'metrics': {
+        const metrics = readMetrics(event)
+        if (metrics) onEvent({ type: 'metrics', metrics })
+        break
+      }
+      case 'error':
+        throw new Error(
+          typeof event.code === 'string' && Object.hasOwn(SERVER_ERRORS, event.code)
+            ? SERVER_ERRORS[event.code]
+            : SERVER_ERRORS.generation_failed
+        )
+      case 'done':
+        if (!hasText) throw new Error(SERVER_ERRORS.empty_output)
+        return
+    }
   }
-  trace.fail(new Error('回复连接提前中断'))
   throw new AssistantRequestError('回复连接提前中断，请重试。', true)
 }
