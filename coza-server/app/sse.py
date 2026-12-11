@@ -4,10 +4,9 @@ import json
 from typing import Any
 
 SSE_HEADERS = {
-    "Cache-Control": "no-cache",
-    "Connection": "keep-alive",
-    # 关闭 Nginx 等反向代理的缓冲，保证打字机效果
-    "X-Accel-Buffering": "no",
+    "Cache-Control": "no-cache", # 禁止CDN/浏览器缓存/变换
+    "Connection": "keep-alive", # 长连接，避免代理按短连接断开
+    "X-Accel-Buffering": "no", # 关闭 Nginx 等反向代理的缓冲，保证打字机效果
 }
 
 
