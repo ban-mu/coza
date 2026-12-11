@@ -74,8 +74,14 @@ export type SendPayload = {
 } & ({ text: string } | { retry: true })
 
 export interface AssistantRequest {
+  /** 会话 ID；历史消息由服务端按此 ID 读取，不再随请求携带 */
+  session_id: string
+  /** 本轮新增提问（含附件上下文） */
   message: string
-  history: Array<{ role: ChatMessage['role']; content: string }>
+  /** 本轮提问 ID，服务端用于重试/重复投递的幂等判断 */
+  client_message_id: string
+  /** 客户端时间（毫秒），服务端落库时会归一化 */
+  created_at: number
   memory: string
   use_rag: boolean
 }
@@ -85,6 +91,25 @@ export interface PreparedChat {
   questionId: string
   request: AssistantRequest
   timeoutMs: number
+}
+
+/** 服务端按会话 ID 返回的历史消息，kind 与 agent_messages 表一致 */
+export interface AgentSessionMessage {
+  seq: number
+  kind: 'human' | 'ai' | 'tool' | 'system'
+  content: string
+  /** 用户提问 ID，助手消息为空；用于和本地消息去重 */
+  clientMessageId: string | null
+  /** Unix 秒 */
+  createdAt: number
+  toolCalls: Array<{ id?: string; name?: string; args?: unknown }>
+}
+
+export interface AgentSessionDetail {
+  id: string
+  title: string
+  messages: AgentSessionMessage[]
+  page: { afterSeq: number; limit: number; hasMore: boolean }
 }
 
 export interface ChatResult {

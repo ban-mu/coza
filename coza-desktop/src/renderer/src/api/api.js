@@ -6,6 +6,12 @@ export const api = {
   assistant: {
     stream: '/v1/assistant/stream'
   },
+  agentSession: {
+    /** @param {string} id */
+    detail: (id) => '/api/agent/sessions/' + encodeURIComponent(id),
+    /** @param {string} id */
+    remove: (id) => '/api/agent/sessions/' + encodeURIComponent(id)
+  },
   rag: {
     documents: '/api/rag/documents',
     /** @param {string} id */

@@ -301,10 +301,10 @@ export function registerIpc(): void {
       questionId: question.id,
       timeoutMs: settings.runTimeoutMs,
       request: {
+        session_id: session.id,
         message: composeWithAttachments(question.content, files),
-        history: session.messages.slice(0, -1)
-          .filter((message) => message.role === 'user' || !message.status || message.status === 'done')
-          .map(({ role, content }) => ({ role, content })),
+        client_message_id: question.id,
+        created_at: question.createdAt,
         memory: getMemory(),
         use_rag: settings.useKnowledgeBase
       }

@@ -8,7 +8,7 @@ import json
 import logging
 from typing import AsyncIterator
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -79,23 +79,44 @@ async def list_sessions(user: CurrentUser = Depends(get_internal_or_user)) -> di
 
 
 @router.get("/sessions/{session_id}")
-async def get_session(session_id: str, user: CurrentUser = Depends(get_internal_or_user)) -> dict:
+async def get_session(
+    session_id: str,
+    after_seq: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=500),
+    user: CurrentUser = Depends(get_internal_or_user),
+) -> dict:
+    """按会话 ID 读取消息，游标为 seq：after_seq 之后、最多 limit 条。"""
     session = await runtime.get_session(session_id, user.username)
     if session is None:
         raise HTTPException(status_code=404, detail="会话不存在")
-    messages = await runtime.get_session_messages(session_id)
+    rows = await runtime.get_session_messages(session_id, after_seq=after_seq, limit=limit + 1)
+    has_more = len(rows) > limit
     return {
         "id": session.id,
         "title": session.title,
         "messages": [
             {
+                "seq": m.seq,
                 "kind": m.kind,
                 "content": m.content,
+                "clientMessageId": m.client_message_id,
+                "createdAt": m.created_at,
                 "toolCalls": json.loads(m.payload).get("tool_calls") or [],
             }
-            for m in messages
+            for m in rows[:limit]
         ],
+        "page": {"afterSeq": after_seq, "limit": limit, "hasMore": has_more},
     }
+
+
+@router.delete("/sessions/{session_id}")
+async def delete_session(
+    session_id: str, user: CurrentUser = Depends(get_internal_or_user)
+) -> dict:
+    deleted = await runtime.delete_session(session_id, user.username)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    return {"id": session_id, "deleted": True}
 
 
 @router.post("/sessions/{session_id}/runs")

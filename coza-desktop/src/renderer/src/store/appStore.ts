@@ -1,14 +1,17 @@
 import { create } from 'zustand'
 import type { RecentWorkspaceInfo } from '@shared/api'
 import type {
+  AgentSessionMessage,
   AppSettings,
   AssistantStage,
   AuthSession,
+  ChatMessage,
   FileAttachment,
   Session,
   SessionMeta,
   WorkspaceFileContent
 } from '@shared/types'
+import { deleteAgentSession, fetchAgentHistory } from '@/api/agentSessions'
 
 interface ActiveRun {
   id: string
@@ -66,6 +69,78 @@ const initialState = {
   notice: null as AppState['notice']
 }
 
+/** 服务端时间统一为 Unix 秒，兼容误传的毫秒值 */
+function toMillis(value: number): number {
+  return value > 10_000_000_000 ? value : Math.round(value * 1000)
+}
+
+/**
+ * 合并服务端历史与本地缓存：
+ * - 本地提问 ID 与服务端 clientMessageId 对齐，命中点之前的本地消息视为旧协议遗留，保留展示；
+ * - 其余以服务端为准，助手消息按 seq 重建；
+ * - 末尾失败/中断的本地回复服务端不会保存，追加回来避免消息消失。
+ */
+function mergeServerHistory(
+  local: ChatMessage[],
+  history: AgentSessionMessage[]
+): ChatMessage[] | null {
+  if (!history.length) return null
+  const questions = new Set(
+    history
+      .filter((item) => item.kind === 'human' && item.clientMessageId)
+      .map((item) => item.clientMessageId as string)
+  )
+  const shared = local.findIndex((message) => message.role === 'user' && questions.has(message.id))
+  const legacy = shared > 0 ? local.slice(0, shared) : []
+
+  const fromServer: ChatMessage[] = []
+  for (const item of history) {
+    if (item.kind !== 'human' && item.kind !== 'ai') continue
+    fromServer.push({
+      id: item.kind === 'human' ? item.clientMessageId || `srv-${item.seq}` : `srv-${item.seq}`,
+      role: item.kind === 'human' ? 'user' : 'assistant',
+      content: item.content,
+      createdAt: toMillis(item.createdAt),
+      ...(item.kind === 'ai' ? { status: 'done' as const } : {})
+    })
+  }
+
+  const trailing: ChatMessage[] = []
+  for (let index = local.length - 1; index >= 0; index -= 1) {
+    const message = local[index]
+    if (message.role !== 'assistant' || !message.status || message.status === 'done') break
+    trailing.unshift(message)
+  }
+  return [...legacy, ...fromServer, ...trailing]
+}
+
+/** 拉取服务端历史并合并到当前会话；离线或服务端不可用时继续用本地缓存。 */
+async function syncSessionHistory(
+  sessionId: string,
+  local: Session,
+  revision: number
+): Promise<void> {
+  let history: AgentSessionMessage[]
+  try {
+    history = await fetchAgentHistory(sessionId)
+  } catch {
+    return
+  }
+  const { getState: get, setState: set } = useAppStore
+  const state = get()
+  if (revision !== state.sessionRevision || state.authStatus !== 'authenticated') return
+  if (state.activeSession?.id !== sessionId) return
+  if (state.run?.sessionId === sessionId) return
+  const messages = mergeServerHistory(local.messages, history) ?? local.messages
+  const changed =
+    messages.length !== local.messages.length ||
+    messages.some(
+      (message, index) =>
+        message.id !== local.messages[index]?.id || message.content !== local.messages[index]?.content
+    )
+  if (changed) set({ activeSession: { ...local, messages } })
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   ...initialState,
 
@@ -102,6 +177,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const session = await window.coast.sessions.get(id)
     if (session && request === get().sessionRevision && get().authStatus === 'authenticated') {
       set({ activeSession: session, notice: null, attachments: [], preview: null })
+      void syncSessionHistory(id, session, request)
     }
   },
 
@@ -109,6 +185,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     const run = get().run
     if (run?.sessionId === id) run.controller.abort()
     const sessions = await window.coast.sessions.remove(id)
+    // 本地删成功后同步删除服务端会话；服务端不可用时不影响本地操作
+    void deleteAgentSession(id).catch(() => {})
     if (get().authStatus !== 'authenticated') return
     set((state) => ({
       sessions,

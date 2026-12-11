@@ -71,6 +71,9 @@ router.get('/sessions', requireAuth, (req, res) => forward(req, res, '/api/agent
 router.get('/sessions/:id', requireAuth, (req, res) =>
   forward(req, res, `/api/agent/sessions/${encodeURIComponent(req.params.id)}`)
 )
+router.delete('/sessions/:id', requireAuth, (req, res) =>
+  forward(req, res, `/api/agent/sessions/${encodeURIComponent(req.params.id)}`, { method: 'DELETE' })
+)
 
 /** 发起一次运行（SSE） */
 router.post('/sessions/:id/runs', requireAuth, json, (req, res) =>

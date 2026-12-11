@@ -11,7 +11,7 @@ from typing import Any, AsyncIterator
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import StructuredTool
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from . import rag
 from .agent import SYSTEM_PROMPT, TOOLS, _run_tool
@@ -126,14 +126,33 @@ async def get_session(session_id: str, username: str) -> AgentSession | None:
         return session
 
 
-async def get_session_messages(session_id: str) -> list[AgentMessage]:
+async def get_session_messages(
+    session_id: str, after_seq: int = 0, limit: int | None = None
+) -> list[AgentMessage]:
     async with SessionLocal() as db:
-        rows = await db.execute(
+        statement = (
             select(AgentMessage)
-            .where(AgentMessage.session_id == session_id)
+            .where(AgentMessage.session_id == session_id, AgentMessage.seq > after_seq)
             .order_by(AgentMessage.seq.asc())
         )
+        if limit:
+            statement = statement.limit(limit)
+        rows = await db.execute(statement)
         return list(rows.scalars())
+
+
+async def delete_session(session_id: str, username: str) -> bool:
+    """删会话及其消息、运行和工具调用；归属不匹配视为不存在。"""
+    async with SessionLocal() as db:
+        session = await db.get(AgentSession, session_id)
+        if session is None or session.username != username:
+            return False
+        await db.execute(delete(AgentMessage).where(AgentMessage.session_id == session_id))
+        await db.execute(delete(AgentToolCall).where(AgentToolCall.session_id == session_id))
+        await db.execute(delete(AgentRun).where(AgentRun.session_id == session_id))
+        await db.delete(session)
+        await db.commit()
+        return True
 
 
 async def append_message(session_id: str, message: Any) -> None:
