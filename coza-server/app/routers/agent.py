@@ -21,6 +21,13 @@ router = APIRouter(prefix="/api/agent", tags=["agent"])
 logger = logging.getLogger(__name__)
 
 
+class CreateSessionRequest(BaseModel):
+    """id 由客户端传入时按该 ID 建会话（幂等），便于和桌面端本地会话一一对应。"""
+
+    id: str | None = Field(default=None, min_length=1, max_length=64)
+    title: str = Field(default="新会话", max_length=64)
+
+
 class CreateRunRequest(BaseModel):
     message: str = Field(min_length=1, max_length=200_000)
     use_rag: bool = True
@@ -63,8 +70,18 @@ def _run_view(run: AgentRun, pending: list | None = None) -> dict:
 
 
 @router.post("/sessions")
-async def create_session(user: CurrentUser = Depends(get_internal_or_user)) -> dict:
-    session = await runtime.create_session(user.username)
+async def create_session(
+    body: CreateSessionRequest | None = None,
+    user: CurrentUser = Depends(get_internal_or_user),
+) -> dict:
+    try:
+        session = await runtime.create_session(
+            user.username,
+            body.title if body else "新会话",
+            body.id if body else None,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     return {"id": session.id, "title": session.title, "createdAt": session.created_at}
 
 

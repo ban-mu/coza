@@ -58,6 +58,8 @@ export interface AppSettings {
   runTimeoutMs: number
   /** 是否允许服务端检索知识库并调用工具；关闭后直接走模型自身知识 */
   useKnowledgeBase: boolean
+  /** 是否允许模型调用本地工作区工具（列目录/读文件/搜索）；开启后走 Agent 单步协议 */
+  localTools: boolean
 }
 
 export type AgentEvent =
@@ -156,3 +158,44 @@ export interface RagDocMeta {
   chars: number
   addedAt: number
 }
+
+/* ===================== Agent 单步协议（/api/agent）===================== */
+
+export interface AgentRunRequest {
+  message: string
+  use_rag: boolean
+  memory: string
+}
+/**
+ * Agent 运行事件。
+ *
+ * 与服务端 agent_runtime.run_events 的 yield 一一对应：
+ *   run:start / status / delta / tool_call / tool_result / tool_request /
+ *   awaiting_tool / metrics / done / error
+ *
+ * 与 assistant 链路的关键差异：收到 tool_request + awaiting_tool 后流就结束了，
+ * 客户端执行完本地工具要用 POST tool-result 换一条新流继续。
+ */
+export type AgentRunEvent =
+  | { type: 'run:start'; runId: string; sessionId: string }
+  | { type: 'status'; stage: AssistantStage; step?: number }
+  | { type: 'delta'; text: string }
+  | { type: 'tool_call'; callId: string; name: string; args: unknown; source: 'server' }
+  | { type: 'tool_result'; callId: string; name: string; preview: string; source: 'server' }
+  | { type: 'tool_request'; runId: string; callId: string; name: string; args: Record<string, unknown> }
+  | {
+      type: 'awaiting_tool'
+      runId: string
+      /** 仅含标识，args 已通过前面的 tool_request 逐个下发 */
+      pending: Array<{ callId: string; name: string }>
+    }
+  | {
+      type: 'metrics'
+      inputTokens: number
+      outputTokens: number
+      tokens: number
+      timeCost: number
+      steps: number
+    }
+  | { type: 'done'; runId: string; status: 'completed' | 'cancelled' }
+  | { type: 'error'; code: string; message?: string }

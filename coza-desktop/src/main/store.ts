@@ -15,7 +15,8 @@ import type { AppSettings, Session, SessionMeta } from '@shared/types'
 export const DEFAULT_SETTINGS: AppSettings = {
   workspaceRoot: null,
   runTimeoutMs: 300000,
-  useKnowledgeBase: true
+  useKnowledgeBase: true,
+  localTools: false
 }
 
 export function dataDir(): string {
@@ -57,7 +58,9 @@ function normalizeSettings(settings: Partial<AppSettings>): AppSettings {
     useKnowledgeBase:
       typeof settings.useKnowledgeBase === 'boolean'
         ? settings.useKnowledgeBase
-        : DEFAULT_SETTINGS.useKnowledgeBase
+        : DEFAULT_SETTINGS.useKnowledgeBase,
+    localTools:
+      typeof settings.localTools === 'boolean' ? settings.localTools : DEFAULT_SETTINGS.localTools
   }
 }
 

@@ -99,12 +99,35 @@ def deserialize_message(data: dict[str, Any]) -> Any:
 
 
 # ---------------------------------------------------------------- 持久化操作
-async def create_session(username: str, title: str = "新会话") -> AgentSession:
-    session = AgentSession(id=new_id(), username=username, title=title, created_at=now(), updated_at=now())
+async def create_session(
+    username: str, title: str = "新会话", session_id: str | None = None
+) -> AgentSession:
+    """创建或复用会话。
+
+    session_id 由客户端传入时按主键 upsert：桌面端本地会话 ID 与服务端保持一致，
+    避免本地/服务端各存一套 ID 需要额外维护映射表。
+    """
     async with SessionLocal() as db:
+        if session_id:
+            existing = await db.get(AgentSession, session_id)
+            if existing is not None:
+                if existing.username != username:
+                    raise ValueError("会话不属于当前用户")
+                return existing
+            session = AgentSession(
+                id=session_id,
+                username=username,
+                title=title or "新会话",
+                created_at=now(),
+                updated_at=now(),
+            )
+        else:
+            session = AgentSession(
+                id=new_id(), username=username, title=title, created_at=now(), updated_at=now()
+            )
         db.add(session)
         await db.commit()
-    return session
+        return session
 
 
 async def list_sessions(username: str) -> list[AgentSession]:

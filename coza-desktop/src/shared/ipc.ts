@@ -31,6 +31,8 @@ export const IPC = {
   workspaceRecent: 'workspace:recent',      // 最近打开的工作区列表
   workspaceTree: 'workspace:tree',          // 按相对路径列出目录（文件树惰性加载）
   workspaceRead: 'workspace:read',          // 读取工作区内的文本文件（预览 / 引用）
+  workspaceList: 'workspace:list',          // 递归列目录，供模型 list_workspace_dir 工具
+  workspaceSearch: 'workspace:search',      // 关键词搜索内容，供模型 search_workspace 工具
 
   /* ===== 会话 ===== */
   sessionsList: 'sessions:list',            // 会话列表（侧栏用）

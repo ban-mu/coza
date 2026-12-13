@@ -12,6 +12,19 @@ export const api = {
     /** @param {string} id */
     remove: (id) => '/api/agent/sessions/' + encodeURIComponent(id)
   },
+  agent: {
+    /** 创建或复用会话（幂等，id 由客户端传入） */
+    sessions: '/api/agent/sessions',
+    /** @param {string} sessionId */
+    createRun: (sessionId) =>
+      '/api/agent/sessions/' + encodeURIComponent(sessionId) + '/runs',
+    /** @param {string} runId */
+    toolResult: (runId) => '/api/agent/runs/' + encodeURIComponent(runId) + '/tool-result',
+    /** @param {string} runId */
+    cancel: (runId) => '/api/agent/runs/' + encodeURIComponent(runId) + '/cancel',
+    /** @param {string} runId */
+    run: (runId) => '/api/agent/runs/' + encodeURIComponent(runId)
+  },
   rag: {
     documents: '/api/rag/documents',
     /** @param {string} id */

@@ -73,8 +73,15 @@ export interface CoastApi {
     recent(): Promise<RecentWorkspaceInfo[]>
     /** 列出某目录的直接子项（相对路径，'' 表示根目录），供文件树惰性展开 */
     tree(relPath: string): Promise<FileNode[]>
-    /** 读取工作区内文本文件，用于代码预览或附加到对话；主进程会做越界与敏感文件校验 */
-    readFile(relPath: string): Promise<WorkspaceFileContent>
+    /** 读取工作区内文本文件；可选行区间（1 起始、含端点），用于模型按需读取 */
+    readFile(
+      relPath: string,
+      range?: { startLine?: number; endLine?: number }
+    ): Promise<WorkspaceFileContent>
+    /** 递归列出目录结构（文本形式），供模型工具 list_workspace_dir 使用 */
+    list(relPath?: string, depth?: number): Promise<string>
+    /** 按关键词搜索文件内容，返回「路径:行号: 内容」文本，供模型工具 search_workspace 使用 */
+    search(query: string, relPath?: string, maxResults?: number): Promise<string>
   }
 
   /** 会话 CRUD */

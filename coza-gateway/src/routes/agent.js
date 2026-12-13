@@ -64,8 +64,11 @@ async function forward(req, res, path, init = {}) {
 const json = express.json({ limit: '2mb' })
 
 /** 会话 */
-router.post('/sessions', requireAuth, (req, res) =>
-  forward(req, res, '/api/agent/sessions', { method: 'POST' })
+router.post('/sessions', requireAuth, json, (req, res) =>
+  forward(req, res, '/api/agent/sessions', {
+    method: 'POST',
+    body: JSON.stringify(req.body || {})
+  })
 )
 router.get('/sessions', requireAuth, (req, res) => forward(req, res, '/api/agent/sessions'))
 router.get('/sessions/:id', requireAuth, (req, res) =>

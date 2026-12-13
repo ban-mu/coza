@@ -110,7 +110,7 @@ function parseReadCommand(text: string): { path: string; rest: string } | null {
   return { path, rest }
 }
 
-function handleRunEvent(event: AgentEvent): void {
+export function handleRunEvent(event: AgentEvent): void {
   const { getState: get, setState: set } = useAppStore
   const state = get()
   const run = state.run

@@ -48,7 +48,10 @@ const api: CoastApi = {
     pick: () => ipcRenderer.invoke(IPC.workspacePick),
     recent: () => ipcRenderer.invoke(IPC.workspaceRecent),
     tree: (relPath) => ipcRenderer.invoke(IPC.workspaceTree, relPath),
-    readFile: (relPath) => ipcRenderer.invoke(IPC.workspaceRead, relPath)
+    readFile: (relPath, range) => ipcRenderer.invoke(IPC.workspaceRead, relPath, range),
+    list: (relPath, depth) => ipcRenderer.invoke(IPC.workspaceList, relPath, depth),
+    search: (query, relPath, maxResults) =>
+      ipcRenderer.invoke(IPC.workspaceSearch, query, relPath, maxResults)
   },
 
   /* ===== 会话 ===== */

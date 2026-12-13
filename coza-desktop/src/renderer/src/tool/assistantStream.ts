@@ -43,7 +43,7 @@ const SERVER_ERRORS: Record<string, string> = {
  * 注意：chunk（网络块）和 frame（SSE 消息）粒度不同。
  * 一个 chunk 可能含 0 条、1 条或多条完整消息；没凑齐的半条留在 buffer 等下一块。
  */
-async function* readFrames(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+export async function* readFrames(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
   const reader = body.getReader()
   const decoder = new TextDecoder('utf-8', { fatal: true })
   // SSE 事件分隔符：空行。兼容 Unix 的 \n\n 与 Windows 的 \r\n\r\n

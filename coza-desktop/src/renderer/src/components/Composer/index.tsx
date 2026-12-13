@@ -2,6 +2,7 @@ import { ASSISTANT_INPUT_LIMIT } from '@shared/types'
 import { Icon } from '../Icon'
 import { useAppStore } from '@/store/appStore'
 import { startChat } from '@/tool/startChat'
+import { startAgentChat } from '@/tool/startAgentChat'
 import styles from './index.module.less'
 
 export function Composer({ variant = 'chat' }: { variant?: 'hero' | 'chat' }) {
@@ -9,13 +10,17 @@ export function Composer({ variant = 'chat' }: { variant?: 'hero' | 'chat' }) {
   const runStage = useAppStore((state) => state.run?.stage)
   const workspaceRoot = useAppStore((state) => state.activeSession?.workspaceRoot ?? state.settings?.workspaceRoot)
   const useKnowledgeBase = useAppStore((state) => state.settings?.useKnowledgeBase ?? true)
+  const localTools = useAppStore((state) => state.settings?.localTools ?? false)
   const attachments = useAppStore((state) => state.attachments)
   const pickWorkspace = useAppStore((state) => state.pickWorkspace)
   const patchSettings = useAppStore((state) => state.patchSettings)
   const workspaceName = workspaceRoot?.split(/[\\/]/).filter(Boolean).pop()
   const tooLong = text.length > ASSISTANT_INPUT_LIMIT
   const submit = () => {
-    if (text.trim() && !tooLong) void startChat({ text })
+    if (!text.trim() || tooLong) return
+    // 本地工具模式走 Agent 单步协议：服务端下工具请求，桌面端执行后回传续跑
+    if (localTools) void startAgentChat({ text })
+    else void startChat({ text })
   }
   const stop = () => {
     const { run } = useAppStore.getState()
@@ -72,6 +77,21 @@ export function Composer({ variant = 'chat' }: { variant?: 'hero' | 'chat' }) {
           onClick={() => void patchSettings({ useKnowledgeBase: !useKnowledgeBase })}
         >
           知识库 {useKnowledgeBase ? '开' : '关'}
+        </button>
+        <button
+          className={`${styles.kbToggle} ${localTools ? styles.kbOn : ''}`}
+          aria-pressed={localTools}
+          disabled={!workspaceRoot}
+          title={
+            workspaceRoot
+              ? localTools
+                ? '当前允许模型读取本地工作区（列目录/读文件/搜索），点击关闭'
+                : '开启后模型可调用本地工具读取工作区文件'
+              : '请先选择主工作区再开启本地工具'
+          }
+          onClick={() => void patchSettings({ localTools: !localTools })}
+        >
+          本地工具 {localTools ? '开' : '关'}
         </button>
         {runStage ? (
           <button

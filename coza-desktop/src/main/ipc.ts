@@ -95,8 +95,12 @@ const LANGUAGE_BY_EXT: Record<string, string> = {
 /**
  * 读取工作区内的文本文件。
  * 安全边界全部在主进程完成：越界校验、符号链接校验、敏感文件拦截、二进制拦截、大小截断。
+ * range 用于模型按需读取行区间（1 起始、含端点），不传时返回整个文件。
  */
-async function readWorkspaceFile(relPath: string): Promise<WorkspaceFileContent> {
+async function readWorkspaceFile(
+  relPath: string,
+  range?: { startLine?: number; endLine?: number }
+): Promise<WorkspaceFileContent> {
   const root = getSettings().workspaceRoot
   if (!root) throw new Error('尚未选择主工作区，请先选择主工作区')
   const requested = String(relPath ?? '').trim().replace(/^[\\/]+/, '')
@@ -130,14 +134,130 @@ async function readWorkspaceFile(relPath: string): Promise<WorkspaceFileContent>
   }
   if (buffer.includes(0)) throw new Error('二进制文件不支持预览')
 
+  let content = buffer.toString('utf8')
+  let truncated = stat.size > length
+  // 行区间切片：模型单次只读必要行，避免一次吞掉整个项目文件
+  if (range && (range.startLine !== undefined || range.endLine !== undefined)) {
+    const lines = content.split(/\r?\n/)
+    const start = Math.max(1, Math.floor(Number(range.startLine) || 1))
+    const end = Math.min(
+      Number.isFinite(Number(range.endLine)) ? Math.floor(Number(range.endLine)) : lines.length,
+      lines.length
+    )
+    content = lines.slice(start - 1, end).join('\n')
+    truncated = truncated || end < lines.length
+  }
+
   return {
     path: rel.split('\\').join('/'),
     name,
     size: stat.size,
-    content: buffer.toString('utf8'),
+    content,
     language: LANGUAGE_BY_EXT[extname(name).toLowerCase()] ?? 'text',
-    truncated: stat.size > length
+    truncated
   }
+}
+
+/** 模型工具 list_workspace_dir 的节点上限，避免超大仓库把上下文撑爆 */
+const MAX_TREE_NODES = 600
+/** 模型工具 search_workspace 单次最多扫描的文件数 */
+const MAX_SEARCH_FILES = 2000
+/** 参与搜索的单文件大小上限 */
+const MAX_SEARCH_FILE_BYTES = 256 * 1024
+
+/**
+ * 递归列出工作区目录结构（文本形式），供模型工具 list_workspace_dir 使用。
+ * 与文件树同源：跳过隐藏目录、构建产物、敏感文件，并限定深度与节点数。
+ */
+async function listWorkspaceTree(relPath = '', depth = 2): Promise<string> {
+  const root = getSettings().workspaceRoot
+  if (!root) throw new Error('尚未选择主工作区，请先选择主工作区')
+  const base = resolve(root, String(relPath || '.'))
+  const relBase = relative(root, base)
+  if (relBase.startsWith('..') || isAbsolute(relBase)) throw new Error('路径越界')
+
+  const limit = Math.min(Math.max(Math.floor(Number(depth) || 2), 1), 3)
+  const lines: string[] = []
+  let count = 0
+
+  const walk = async (dir: string, level: number): Promise<void> => {
+    if (level > limit || count >= MAX_TREE_NODES) return
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => [])
+    entries.sort((a, b) => {
+      if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1
+      return a.name.localeCompare(b.name)
+    })
+    for (const entry of entries) {
+      if (count >= MAX_TREE_NODES) return
+      if (entry.isDirectory()) {
+        if (entry.name.startsWith('.') || IGNORED_DIRS.has(entry.name)) continue
+        lines.push(`${'  '.repeat(level)}${entry.name}/`)
+        count += 1
+        await walk(join(dir, entry.name), level + 1)
+      } else if (entry.isFile()) {
+        if (SENSITIVE_FILE.some((pattern) => pattern.test(entry.name))) continue
+        lines.push(`${'  '.repeat(level)}${entry.name}`)
+        count += 1
+      }
+    }
+  }
+
+  lines.push(`${relBase ? relBase.split('\\').join('/') : '.'}/`)
+  await walk(base, 1)
+  return lines.length > 1 ? lines.join('\n') : '（空目录）'
+}
+
+/**
+ * 按关键词搜索工作区文件内容，供模型工具 search_workspace 使用。
+ * 只扫描已知文本类型，跳过二进制、超大文件与敏感文件。
+ */
+async function searchWorkspace(query: string, relPath = '', maxResults = 20): Promise<string> {
+  const root = getSettings().workspaceRoot
+  if (!root) throw new Error('尚未选择主工作区，请先选择主工作区')
+  const keyword = String(query ?? '').trim()
+  if (!keyword) throw new Error('搜索关键词不能为空')
+  const base = resolve(root, String(relPath || '.'))
+  const relBase = relative(root, base)
+  if (relBase.startsWith('..') || isAbsolute(relBase)) throw new Error('路径越界')
+
+  const limit = Math.min(Math.max(Math.floor(Number(maxResults) || 20), 1), 50)
+  const needle = keyword.toLowerCase()
+  const hits: string[] = []
+  let scanned = 0
+
+  const walk = async (dir: string): Promise<void> => {
+    if (hits.length >= limit || scanned >= MAX_SEARCH_FILES) return
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => [])
+    for (const entry of entries) {
+      if (hits.length >= limit || scanned >= MAX_SEARCH_FILES) return
+      if (entry.isDirectory()) {
+        if (entry.name.startsWith('.') || IGNORED_DIRS.has(entry.name)) continue
+        await walk(join(dir, entry.name))
+        continue
+      }
+      if (!entry.isFile()) continue
+      if (SENSITIVE_FILE.some((pattern) => pattern.test(entry.name))) continue
+      if (!LANGUAGE_BY_EXT[extname(entry.name).toLowerCase()]) continue
+
+      const full = join(dir, entry.name)
+      const stat = await fs.stat(full).catch(() => null)
+      if (!stat || stat.size > MAX_SEARCH_FILE_BYTES) continue
+      scanned += 1
+      const text = await fs.readFile(full, 'utf-8').catch(() => '')
+      if (!text || text.includes('\u0000')) continue
+
+      const lines = text.split(/\r?\n/)
+      for (let index = 0; index < lines.length; index += 1) {
+        if (!lines[index].toLowerCase().includes(needle)) continue
+        const rel = relative(root, full).split('\\').join('/')
+        hits.push(`${rel}:${index + 1}: ${lines[index].trim().slice(0, 200)}`)
+        if (hits.length >= limit) return
+      }
+    }
+  }
+
+  await walk(base)
+  return hits.length ? hits.join('\n') : `未找到包含「${keyword}」的内容`
 }
 
 /** 校验并读取本轮引用。重试时跳过已经移除或变更的文件。 */
@@ -242,8 +362,22 @@ export function registerIpc(): void {
     return nodes.slice(0, 400)
   })
 
-  /* ===== 读取工作区文件（预览 / 引用） ===== */
-  ipcMain.handle(IPC.workspaceRead, (_event, relPath: string) => readWorkspaceFile(String(relPath ?? '')))
+  /* ===== 读取工作区文件（预览 / 引用 / 模型按行读取） ===== */
+  ipcMain.handle(
+    IPC.workspaceRead,
+    (_event, relPath: string, range?: { startLine?: number; endLine?: number }) =>
+      readWorkspaceFile(String(relPath ?? ''), range)
+  )
+
+  /* ===== 供模型工具使用的目录列举与内容搜索 ===== */
+  ipcMain.handle(IPC.workspaceList, (_event, relPath?: string, depth?: number) =>
+    listWorkspaceTree(relPath ?? '', depth ?? 2)
+  )
+  ipcMain.handle(
+    IPC.workspaceSearch,
+    (_event, query: string, relPath?: string, maxResults?: number) =>
+      searchWorkspace(query, relPath ?? '', maxResults ?? 20)
+  )
 
   /* ===== 会话 ===== */
   ipcMain.handle(IPC.sessionsList, () => listSessions())
