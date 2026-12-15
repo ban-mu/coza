@@ -62,6 +62,8 @@ Invoke-RestMethod http://127.0.0.1:8000/api/health
 | 模型需要依据团队资料回答 | 支持 PDF 与常见文本上传、后台切分、Embedding、入库进度查询、语义召回和文档管理。客户端可按轮关闭知识库检索与工具调用。 |
 | 模型需要多步完成任务 | 服务端按步调用模型和工具，控制最大步数及工具超时，并回传生成状态和用量。使用网关部署时，模型和 Embedding 请求通过网关内部入口访问厂商。 |
 | Agent 等待客户端工具时需要恢复状态 | 持久化 Agent API 保存会话、消息、运行和工具调用。当运行进入 `awaiting_tool`，调用方可回传工具结果，再通过 SSE 继续接收输出。支持状态查询、恢复和取消。桌面端当前仍使用独立助手流和本地会话。 |
+| 敏感工具不能让模型直接执行 | `read_workspace_file` 和 `run_shell_command` 走人工审批：服务端下发 `approval_request`，桌面端弹系统确认框，结果随 `tool-result` 的 `approved` 回传；拒绝时按失败落库并写入上下文。shell 在桌面端主进程执行，cwd 限定工作区、15 秒超时、输出截断。 |
+| 长任务不能依赖某条 HTTP 连接 | `runs` 支持 `background=true`，只落库排队并立即返回 runId，由进程内 worker 抢占推进并把事件写入 `agent_run_events`；`GET /api/agent/runs/{run_id}/events?after=` 可按 seq 重放。 |
 | 需要复用现有客户端或调试脚本 | 提供原生对话 SSE、OpenAI 兼容对话接口和服务端独立演示登录。 |
 
 ## 主要接口与数据
@@ -73,8 +75,8 @@ Invoke-RestMethod http://127.0.0.1:8000/api/health
 | `POST /api/chat/stream`、`POST /v1/chat/completions` | 原生对话 SSE 和 OpenAI 兼容对话 |
 | `POST /api/upload`、`GET /api/upload/{job_id}` | 上传文档和查询入库进度 |
 | `/api/rag/documents`、`/api/rag/clear` | 知识库文档管理 |
-| `/api/agent/sessions`、`/api/agent/runs/{run_id}/...` | 管理持久化会话、运行和工具结果 |
+| `/api/agent/sessions`、`/api/agent/runs/{run_id}/...` | 管理持久化会话、运行、工具结果与事件重放（`/events`） |
 
-- Agent 会话、消息、运行和工具调用写入 MySQL 库 `coast_agent`，首次启动自动建表。
+- Agent 会话、消息、运行、工具调用和运行事件写入 MySQL 库 `coast_agent`，首次启动自动建表，老库由 `_migrate` 补列。
 - `data/vectors.json`、`data/rag_docs.json`、`data/uploads/` 保存向量、文档索引和上传原件。上传进度保存在当前进程内，重启后旧任务 ID 会失效。
-- [app/main.py](app/main.py) 是应用入口，[app/routers/assistant.py](app/routers/assistant.py) 定义桌面流，[app/agent_runtime.py](app/agent_runtime.py) 管理持久化 Agent 运行，[app/rag.py](app/rag.py) 实现知识库入库和召回。
+- [app/main.py](app/main.py) 是应用入口（同时启停后台 worker），[app/routers/assistant.py](app/routers/assistant.py) 定义桌面流，[app/agent_runtime.py](app/agent_runtime.py) 管理持久化 Agent 运行与审批策略，[app/worker.py](app/worker.py) 推进后台运行，[app/rag.py](app/rag.py) 实现知识库入库和召回。

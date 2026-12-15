@@ -82,6 +82,16 @@ export interface CoastApi {
     list(relPath?: string, depth?: number): Promise<string>
     /** 按关键词搜索文件内容，返回「路径:行号: 内容」文本，供模型工具 search_workspace 使用 */
     search(query: string, relPath?: string, maxResults?: number): Promise<string>
+    /** 在 PowerShell 中执行一条命令，cwd 限定在工作区内，供模型工具 run_shell_command 使用 */
+    shell(command: string, cwd?: string): Promise<string>
+  }
+
+  /**
+   * 敏感操作的人工审批。
+   * 读文件、执行命令这类动作由主进程弹系统确认框，用户点「允许」才继续。
+   */
+  dialog: {
+    confirm(options: { title: string; detail?: string }): Promise<boolean>
   }
 
   /** 会话 CRUD */

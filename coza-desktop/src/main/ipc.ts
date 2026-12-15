@@ -1,8 +1,10 @@
 import { ASSISTANT_INPUT_LIMIT } from '@shared/types'
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { randomUUID } from 'node:crypto'
+import { execFile } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import { isAbsolute, extname, join, relative, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import { IPC } from '@shared/ipc'
 import type {
   AppSettings,
@@ -165,6 +167,11 @@ const MAX_TREE_NODES = 600
 const MAX_SEARCH_FILES = 2000
 /** 参与搜索的单文件大小上限 */
 const MAX_SEARCH_FILE_BYTES = 256 * 1024
+/** run_shell_command 的超时时间与输出上限：命令必须在可预期的范围内结束 */
+const SHELL_TIMEOUT_MS = 15_000
+const MAX_SHELL_OUTPUT_CHARS = 16_000
+/** 单次命令的 stdout/stderr 缓冲上限，超出会被 execFile 截断 */
+const MAX_SHELL_BUFFER = 4 * 1024 * 1024
 
 /**
  * 递归列出工作区目录结构（文本形式），供模型工具 list_workspace_dir 使用。
@@ -259,6 +266,46 @@ async function searchWorkspace(query: string, relPath = '', maxResults = 20): Pr
 
   await walk(base)
   return hits.length ? hits.join('\n') : `未找到包含「${keyword}」的内容`
+}
+
+/**
+ * 在 PowerShell 中执行一条命令，供模型工具 run_shell_command 使用。
+ *
+ * 安全边界全部在主进程：cwd 限定在主工作区内、强制 15 秒超时、
+ * 关闭交互式输入、输出截断；是否允许执行由渲染层先弹确认框决定。
+ */
+async function runShellCommand(command: string, cwd = ''): Promise<string> {
+  const root = getSettings().workspaceRoot
+  if (!root) throw new Error('尚未选择主工作区，请先选择主工作区')
+  const text = String(command ?? '').trim()
+  if (!text) throw new Error('command 不能为空')
+
+  const realRoot = await fs.realpath(root)
+  const realTarget = await fs.realpath(resolve(root, String(cwd || '.'))).catch(() => {
+    throw new Error(`目录不存在：${cwd || '.'}`)
+  })
+  const rel = relative(realRoot, realTarget)
+  if (rel.startsWith('..') || isAbsolute(rel)) throw new Error('路径越界')
+
+  const { stdout, stderr } = await promisify(execFile)(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', text],
+    {
+      cwd: realTarget,
+      timeout: SHELL_TIMEOUT_MS,
+      windowsHide: true,
+      maxBuffer: MAX_SHELL_BUFFER
+    }
+  ).catch((error: NodeJS.ErrnoException & { stdout?: string; stderr?: string }) => {
+    const output = `${error.stdout ?? ''}${error.stderr ?? ''}`.trim()
+    if (error.killed) throw new Error(`命令执行超时（${SHELL_TIMEOUT_MS / 1000} 秒），已终止`)
+    throw new Error(output ? `命令执行失败：${output}` : `命令执行失败：${error.message}`)
+  })
+
+  const output = [stdout.trim(), stderr.trim() && `[stderr]\n${stderr.trim()}`]
+    .filter(Boolean)
+    .join('\n')
+  return (output || '（命令已执行，无输出）').slice(0, MAX_SHELL_OUTPUT_CHARS)
 }
 
 /** 校验并读取本轮引用。重试时跳过已经移除或变更的文件。 */
@@ -378,6 +425,32 @@ export function registerIpc(): void {
     IPC.workspaceSearch,
     (_event, query: string, relPath?: string, maxResults?: number) =>
       searchWorkspace(query, relPath ?? '', maxResults ?? 20)
+  )
+  ipcMain.handle(IPC.workspaceShell, (_event, command: string, cwd?: string) =>
+    runShellCommand(command, cwd ?? '')
+  )
+
+  /* ===== 敏感操作的人工审批 ===== */
+  ipcMain.handle(
+    IPC.dialogConfirm,
+    async (event, options: { title?: string; detail?: string }): Promise<boolean> => {
+      const win = BrowserWindow.fromWebContents(event.sender)
+      const title = options?.title || '需要你的确认'
+      const boxOptions = {
+        type: 'warning' as const,
+        buttons: ['拒绝', '允许'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        title,
+        message: title,
+        detail: options?.detail ?? ''
+      }
+      const { response } = win
+        ? await dialog.showMessageBox(win, boxOptions)
+        : await dialog.showMessageBox(boxOptions)
+      return response === 1
+    }
   )
 
   /* ===== 会话 ===== */

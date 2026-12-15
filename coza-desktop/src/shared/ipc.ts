@@ -33,6 +33,10 @@ export const IPC = {
   workspaceRead: 'workspace:read',          // 读取工作区内的文本文件（预览 / 引用）
   workspaceList: 'workspace:list',          // 递归列目录，供模型 list_workspace_dir 工具
   workspaceSearch: 'workspace:search',      // 关键词搜索内容，供模型 search_workspace 工具
+  workspaceShell: 'workspace:shell',        // 在 PowerShell 执行命令，供模型 run_shell_command 工具
+
+  /* ===== 敏感操作的人工审批 ===== */
+  dialogConfirm: 'dialog:confirm',          // 系统确认弹窗（读文件 / 执行命令前）
 
   /* ===== 会话 ===== */
   sessionsList: 'sessions:list',            // 会话列表（侧栏用）

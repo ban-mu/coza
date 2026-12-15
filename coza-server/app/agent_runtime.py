@@ -13,7 +13,7 @@ from typing import Any, AsyncIterator
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from langchain_openai import ChatOpenAI
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 
 from . import rag
 from .agent import SYSTEM_PROMPT, TOOLS, _run_tool
@@ -21,6 +21,7 @@ from .config import settings
 from .db import (
     AgentMessage,
     AgentRun,
+    AgentRunEvent,
     AgentSession,
     AgentToolCall,
     SessionLocal,
@@ -47,13 +48,27 @@ def _search_workspace(query: str, path: str = "", max_results: int = 20) -> str:
     return "由客户端执行"
 
 
+def _run_shell_command(command: str, cwd: str = "") -> str:
+    """在用户本机的 PowerShell 中执行一条命令并返回输出，用于构建、测试、查看 git 状态等。command 为完整命令；cwd 为相对工作区根目录的工作目录，空串表示根目录。执行前需要用户手动确认。"""
+    return "由客户端执行"
+
+
 CLIENT_TOOLS = [
     StructuredTool.from_function(_list_workspace_dir, name="list_workspace_dir"),
     StructuredTool.from_function(_read_workspace_file, name="read_workspace_file"),
     StructuredTool.from_function(_search_workspace, name="search_workspace"),
+    StructuredTool.from_function(_run_shell_command, name="run_shell_command"),
 ]
 CLIENT_TOOL_NAMES = {tool.name for tool in CLIENT_TOOLS}
 ALL_TOOLS = [*TOOLS, *CLIENT_TOOLS]
+
+# 敏感工具：执行前必须由用户在桌面端显式批准（类似 IDE 的权限提示）。
+# 列目录、搜索这类只读且低风险的工具不弹窗，否则多步循环会被确认框打断。
+APPROVAL_REQUIRED_TOOLS = {"read_workspace_file", "run_shell_command"}
+APPROVAL_REASONS = {
+    "read_workspace_file": "即将读取你本机工作区中的文件内容",
+    "run_shell_command": "即将在你本机的 PowerShell 中执行命令",
+}
 
 MAX_TOOL_RESULT_CHARS = 16_000
 
@@ -247,12 +262,13 @@ async def start_run(
     use_rag: bool = True,
     memory: str = "",
     max_steps: int | None = None,
+    background: bool = False,
 ) -> AgentRun:
     async with SessionLocal() as db:
         active = await db.execute(
             select(AgentRun).where(
                 AgentRun.session_id == session.id,
-                AgentRun.status.in_(["running", "awaiting_tool"]),
+                AgentRun.status.in_(["queued", "running", "awaiting_tool"]),
             )
         )
         if active.scalars().first() is not None:
@@ -262,7 +278,8 @@ async def start_run(
         id=new_id(),
         session_id=session.id,
         username=username,
-        status="running",
+        # 后台运行只落库排队，由 worker 抢占推进，不依赖发起请求的那条连接
+        status="queued" if background else "running",
         step=0,
         max_steps=max_steps or settings.agent_max_steps,
         use_rag=1 if use_rag else 0,
@@ -301,7 +318,18 @@ async def cancel_run(run_id: str, username: str) -> AgentRun | None:
     return await get_run(run_id)
 
 
-async def submit_tool_result(run_id: str, call_id: str, result: str, error: str = "") -> None:
+async def submit_tool_result(
+    run_id: str,
+    call_id: str,
+    result: str,
+    error: str = "",
+    approved: bool | None = None,
+) -> None:
+    """回传客户端工具结果。
+
+    approved 由桌面端的审批弹窗给出：False 表示用户拒绝执行，
+    此时按失败落库并把拒绝说明写回上下文，让模型换一种不需要授权的做法。
+    """
     run = await get_run(run_id)
     if run is None:
         raise ValueError("运行不存在")
@@ -311,19 +339,38 @@ async def submit_tool_result(run_id: str, call_id: str, result: str, error: str 
             raise ValueError("工具调用不存在或不属于该运行")
         if call.status != "pending":
             return  # 幂等：重复回传直接忽略
-        text = (error or result)[:MAX_TOOL_RESULT_CHARS]
-        call.status = "failed" if error else "succeeded"
-        call.result = result[:MAX_TOOL_RESULT_CHARS]
-        call.error = error
-        call.completed_at = now()
-        await db.commit()
         name = call.name
+        if approved is False:
+            call.approval = "rejected"
+            call.status = "failed"
+            call.error = error or "用户拒绝执行"
+            call.completed_at = now()
+            await db.commit()
+        else:
+            if call.requires_approval:
+                call.approval = "approved"
+            call.status = "failed" if error else "succeeded"
+            call.result = result[:MAX_TOOL_RESULT_CHARS]
+            call.error = error
+            call.completed_at = now()
+            await db.commit()
 
-    content = f"工具执行失败：{error}" if error else result
-    await append_message(
-        run.session_id,
-        ToolMessage(content=content[:MAX_TOOL_RESULT_CHARS], tool_call_id=call_id, name=name),
-    )
+    if approved is False:
+        rejected = f"用户拒绝执行工具 {name}：{error or '用户拒绝执行'}。"
+        await append_message(
+            run.session_id,
+            ToolMessage(
+                content=rejected + "请不要重复请求同一操作，改为说明原因或提供不需要授权的替代方案。",
+                tool_call_id=call_id,
+                name=name,
+            ),
+        )
+    else:
+        content = f"工具执行失败：{error}" if error else result
+        await append_message(
+            run.session_id,
+            ToolMessage(content=content[:MAX_TOOL_RESULT_CHARS], tool_call_id=call_id, name=name),
+        )
     if not await pending_client_calls(run_id):
         await _update_run(run_id, status="running")
 
@@ -332,9 +379,11 @@ async def submit_tool_result(run_id: str, call_id: str, result: str, error: str 
 def _build_system(run: AgentRun) -> str:
     parts = [
         SYSTEM_PROMPT,
-        "你可以使用 list_workspace_dir / read_workspace_file / search_workspace 读取用户本地工作区。"
+        "你可以使用 list_workspace_dir / read_workspace_file / search_workspace / run_shell_command 操作用户本地工作区。"
         "这些工具由用户电脑执行，路径必须是相对工作区根目录的相对路径，不要编造绝对路径。"
-        "先列目录或搜索，再读取关键文件；每次只读必要行区间，避免一次读取整个项目。",
+        "先列目录或搜索，再读取关键文件；每次只读必要行区间，避免一次读取整个项目。"
+        "run_shell_command 会在用户本机的 PowerShell 中执行一条命令，适合查看 git 状态、跑构建或测试；"
+        "它和读取文件一样需要用户手动确认，被拒绝时不要重复请求，改为说明原因或换个方案。",
     ]
     if run.memory.strip():
         parts.append("用户偏好与项目背景：\n" + run.memory.strip())
@@ -485,11 +534,31 @@ async def run_events(run_id: str) -> AsyncIterator[dict[str, Any]]:
 
     pending = await pending_client_calls(run_id)
     if pending:
+        # 断线重进：把还没回传的工具（含可否执行、是否要审批）重新推给客户端
+        await _update_run(run_id, status="awaiting_tool")
         yield {
             "type": "awaiting_tool",
             "runId": run_id,
-            "pending": [{"callId": c.id, "name": c.name} for c in pending],
+            "pending": [
+                {
+                    "callId": c.id,
+                    "name": c.name,
+                    "requiresApproval": c.requires_approval == 1,
+                    "approval": c.approval,
+                }
+                for c in pending
+            ],
         }
+        for call in pending:
+            if call.requires_approval == 1 and call.approval == "pending":
+                yield {
+                    "type": "approval_request",
+                    "runId": run_id,
+                    "callId": call.id,
+                    "name": call.name,
+                    "args": json.loads(call.args_json or "{}"),
+                    "reason": APPROVAL_REASONS.get(call.name, "该工具需要你的确认"),
+                }
         return
 
     started = time.perf_counter()
@@ -585,33 +654,117 @@ async def run_events(run_id: str) -> AsyncIterator[dict[str, Any]]:
         if client_calls:
             async with SessionLocal() as db:
                 for call in client_calls:
+                    name = call.get("name") or ""
+                    requires = 1 if name in APPROVAL_REQUIRED_TOOLS else 0
                     db.add(
                         AgentToolCall(
                             id=call.get("id") or new_id(),
                             run_id=run_id,
                             session_id=fresh.session_id,
-                            name=call.get("name") or "",
+                            name=name,
                             args_json=json.dumps(call.get("args") or {}, ensure_ascii=False),
                             source="client",
                             status="pending",
+                            requires_approval=requires,
+                            approval="pending" if requires else "not_required",
                             created_at=now(),
                         )
                     )
                 await db.commit()
             await _update_run(run_id, status="awaiting_tool")
             for call in client_calls:
+                name = call.get("name") or ""
+                requires = name in APPROVAL_REQUIRED_TOOLS
                 yield {
                     "type": "tool_request",
                     "runId": run_id,
                     "callId": call.get("id"),
-                    "name": call.get("name"),
+                    "name": name,
                     "args": call.get("args") or {},
+                    "requiresApproval": requires,
                 }
+                if requires:
+                    # 单独一条审批事件：客户端据此弹确认框，而不是自己去维护一份敏感工具名单
+                    yield {
+                        "type": "approval_request",
+                        "runId": run_id,
+                        "callId": call.get("id"),
+                        "name": name,
+                        "args": call.get("args") or {},
+                        "reason": APPROVAL_REASONS.get(name, "该工具需要你的确认"),
+                    }
             yield {
                 "type": "awaiting_tool",
                 "runId": run_id,
                 "pending": [
-                    {"callId": c.get("id"), "name": c.get("name")} for c in client_calls
+                    {
+                        "callId": c.get("id"),
+                        "name": c.get("name"),
+                        "requiresApproval": (c.get("name") or "") in APPROVAL_REQUIRED_TOOLS,
+                    }
+                    for c in client_calls
                 ],
             }
             return
+
+
+# ---------------------------------------------------------------- 后台运行支持
+async def claim_queued_runs(limit: int = 4) -> list[str]:
+    """原子抢占排队中的后台运行。
+
+    用 UPDATE ... WHERE status='queued' 的行级更新当锁：多实例/多 worker 并发时
+    rowcount 只会有一个赢家，不需要 Redis 分布式锁这类额外组件。
+    """
+    claimed: list[str] = []
+    async with SessionLocal() as db:
+        rows = await db.execute(
+            select(AgentRun.id)
+            .where(AgentRun.status == "queued")
+            .order_by(AgentRun.created_at.asc())
+            .limit(limit)
+        )
+        for run_id in rows.scalars():
+            result = await db.execute(
+                update(AgentRun)
+                .where(AgentRun.id == run_id, AgentRun.status == "queued")
+                .values(status="running", updated_at=now())
+            )
+            if result.rowcount:
+                claimed.append(run_id)
+        await db.commit()
+    return claimed
+
+
+async def next_event_seq(run_id: str) -> int:
+    async with SessionLocal() as db:
+        current = await db.scalar(
+            select(func.max(AgentRunEvent.seq)).where(AgentRunEvent.run_id == run_id)
+        )
+    return (current or 0) + 1
+
+
+async def append_run_event(run_id: str, seq: int, event: dict[str, Any]) -> None:
+    async with SessionLocal() as db:
+        db.add(
+            AgentRunEvent(
+                run_id=run_id,
+                seq=seq,
+                payload=json.dumps(event, ensure_ascii=False),
+                created_at=now(),
+            )
+        )
+        await db.commit()
+
+
+async def get_run_events(
+    run_id: str, after: int = 0, limit: int = 200
+) -> list[tuple[int, dict[str, Any]]]:
+    """按 seq 游标读取已落库的事件，供客户端断线重进后重放。"""
+    async with SessionLocal() as db:
+        rows = await db.execute(
+            select(AgentRunEvent.seq, AgentRunEvent.payload)
+            .where(AgentRunEvent.run_id == run_id, AgentRunEvent.seq > after)
+            .order_by(AgentRunEvent.seq.asc())
+            .limit(limit)
+        )
+        return [(seq, json.loads(payload)) for seq, payload in rows.all()]

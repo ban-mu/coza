@@ -36,11 +36,13 @@ interface PendingTool {
   callId: string
   name: string
   args: Record<string, unknown>
+  /** 敏感工具需要用户确认后才执行 */
+  requiresApproval: boolean
 }
 
 interface StreamOutcome {
   status: 'done' | 'awaiting_tool'
-  awaiting: Array<{ callId: string; name: string }>
+  awaiting: Array<{ callId: string; name: string; requiresApproval?: boolean }>
 }
 
 /** 工具结果压成单行并截断，只用于界面展示，不影响回传给模型的内容 */
@@ -114,7 +116,24 @@ async function streamOnce(
           })
           break
         case 'tool_request':
-          onToolRequest({ callId: event.callId, name: event.name, args: event.args ?? {} })
+          onToolRequest({
+            callId: event.callId,
+            name: event.name,
+            args: event.args ?? {},
+            requiresApproval: event.requiresApproval === true
+          })
+          break
+        case 'approval_request':
+          // 敏感操作：把审批理由挂到同一条工具轨迹上，界面显示「等待确认」
+          handleRunEvent({
+            type: 'run:tool',
+            runId: uiRunId,
+            callId: event.callId,
+            name: event.name,
+            args: '',
+            status: 'running',
+            preview: `等待你确认：${event.reason}`
+          })
           break
         case 'awaiting_tool':
           outcome = { status: 'awaiting_tool', awaiting: event.pending }
@@ -247,7 +266,8 @@ export async function startAgentChat(input: { text: string }): Promise<void> {
         const call = toolArgs.get(next.callId) ?? {
           callId: next.callId,
           name: next.name,
-          args: {} as Record<string, unknown>
+          args: {} as Record<string, unknown>,
+          requiresApproval: next.requiresApproval === true
         }
         handleRunEvent({ type: 'run:status', runId, stage: 'working' })
         // 本地工具由客户端执行：先亮出 running，执行完再补 success / error
@@ -262,20 +282,16 @@ export async function startAgentChat(input: { text: string }): Promise<void> {
         const startedAt = Date.now()
         let output = ''
         let error = ''
-        try {
-          output = await runLocalTool(call.name, call.args)
-          handleRunEvent({
-            type: 'run:tool',
-            runId,
-            callId: call.callId,
-            name: call.name,
-            args: '',
-            status: 'success',
-            preview: summarize(output),
-            durationMs: Date.now() - startedAt
+        // 敏感工具（读文件 / 执行命令）先弹系统确认框，拒绝则不执行
+        let approved: boolean | undefined
+        if (call.requiresApproval) {
+          approved = await window.coast.dialog.confirm({
+            title: '是否允许执行该操作？',
+            detail: `${call.name}\n${JSON.stringify(call.args ?? {}, null, 2)}`
           })
-        } catch (toolError) {
-          error = toolError instanceof Error ? toolError.message : '工具执行失败'
+        }
+        if (approved === false) {
+          error = '用户拒绝执行'
           handleRunEvent({
             type: 'run:tool',
             runId,
@@ -283,14 +299,44 @@ export async function startAgentChat(input: { text: string }): Promise<void> {
             name: call.name,
             args: '',
             status: 'error',
-            error,
+            error: '你拒绝了这次执行',
             durationMs: Date.now() - startedAt
           })
+        } else {
+          try {
+            output = await runLocalTool(call.name, call.args)
+            handleRunEvent({
+              type: 'run:tool',
+              runId,
+              callId: call.callId,
+              name: call.name,
+              args: '',
+              status: 'success',
+              preview: summarize(output),
+              durationMs: Date.now() - startedAt
+            })
+          } catch (toolError) {
+            error = toolError instanceof Error ? toolError.message : '工具执行失败'
+            handleRunEvent({
+              type: 'run:tool',
+              runId,
+              callId: call.callId,
+              name: call.name,
+              args: '',
+              status: 'error',
+              error,
+              durationMs: Date.now() - startedAt
+            })
+          }
         }
         if (get().run?.id !== runId) return
 
         path = api.agent.toolResult(serverRunId)
-        body = { call_id: call.callId, result: output, error }
+        // 只有审批过的调用才回传 approved，其余保持原协议不变
+        body =
+          approved === undefined
+            ? { call_id: call.callId, result: output, error }
+            : { call_id: call.callId, result: output, error, approved }
       }
     } catch (error) {
       if (controller.signal.reason === 'timeout') {

@@ -12,13 +12,19 @@ from .config import settings
 from .db import init_db
 from .llm import has_llm
 from .routers import agent, assistant, auth, chat, rag
+from .worker import start_worker, stop_worker
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     settings.ensure_dirs()
     await init_db()
-    yield
+    # 后台 worker 负责推进 background=true 的运行，应用关闭时一起收掉
+    worker = await start_worker()
+    try:
+        yield
+    finally:
+        await stop_worker(worker)
 
 
 app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)

@@ -7,7 +7,17 @@
  */
 
 /** 工具名与服务端声明保持一致，改名要两边同步 */
-export type LocalToolName = 'list_workspace_dir' | 'read_workspace_file' | 'search_workspace'
+export type LocalToolName =
+  | 'list_workspace_dir'
+  | 'read_workspace_file'
+  | 'search_workspace'
+  | 'run_shell_command'
+
+/**
+ * 需要人工审批的工具，与服务端 APPROVAL_REQUIRED_TOOLS 对齐。
+ * 真正是否弹窗以服务端下发的事件为准，这里只作为兜底判断。
+ */
+export const APPROVAL_REQUIRED_TOOLS = new Set<string>(['read_workspace_file', 'run_shell_command'])
 
 /** 单次工具回传的最大字符数，和服务端 MAX_TOOL_RESULT_CHARS 对齐 */
 const MAX_RESULT_CHARS = 16_000
@@ -56,6 +66,12 @@ export async function runLocalTool(name: string, args: Record<string, unknown>):
         pickString(args, 'path'),
         pickNumber(args, 'max_results', 20)
       )
+      return text.slice(0, MAX_RESULT_CHARS)
+    }
+    case 'run_shell_command': {
+      const command = pickString(args, 'command')
+      if (!command.trim()) throw new Error('command 不能为空')
+      const text = await window.coast.workspace.shell(command, pickString(args, 'cwd'))
       return text.slice(0, MAX_RESULT_CHARS)
     }
     default:

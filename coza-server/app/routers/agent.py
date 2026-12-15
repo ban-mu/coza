@@ -33,18 +33,26 @@ class CreateRunRequest(BaseModel):
     use_rag: bool = True
     memory: str = ""
     max_steps: int | None = Field(default=None, ge=1, le=20)
+    # true：只落库排队并立即返回 runId，由后台 worker 推进（长任务不占连接）
+    background: bool = False
 
 
 class ToolResultRequest(BaseModel):
     call_id: str = Field(min_length=1)
     result: str = ""
     error: str = ""
+    # 审核结果：敏感工具由客户端弹窗确认，false 表示用户拒绝执行
+    approved: bool | None = None
 
 
 def _stream(run_id: str) -> StreamingResponse:
     async def event_stream() -> AsyncIterator[str]:
+        seq = await runtime.next_event_seq(run_id)
         try:
             async for event in runtime.run_events(run_id):
+                # SSE 路径也落事件，前端重进后 /runs/{id}/events 能完整重放
+                await runtime.append_run_event(run_id, seq, event)
+                seq += 1
                 yield sse(event)
         except Exception as error:  # noqa: BLE001
             logger.exception("Agent 运行失败")
@@ -63,7 +71,13 @@ def _run_view(run: AgentRun, pending: list | None = None) -> dict:
         "maxSteps": run.max_steps,
         "error": run.error,
         "pendingTools": [
-            {"callId": call.id, "name": call.name, "args": json.loads(call.args_json or "{}")}
+            {
+                "callId": call.id,
+                "name": call.name,
+                "args": json.loads(call.args_json or "{}"),
+                "requiresApproval": call.requires_approval == 1,
+                "approval": call.approval,
+            }
             for call in (pending or [])
         ],
     }
@@ -136,12 +150,17 @@ async def delete_session(
     return {"id": session_id, "deleted": True}
 
 
-@router.post("/sessions/{session_id}/runs")
+@router.post("/sessions/{session_id}/runs", response_model=None)
 async def create_run(
     session_id: str,
     body: CreateRunRequest,
     user: CurrentUser = Depends(get_internal_or_user),
-) -> StreamingResponse:
+) -> StreamingResponse | dict:
+    """创建运行。
+
+    默认返回 SSE 流（请求连接驱推进一步）；background=true 时只落库排队并
+    立即返回 runId，由后台 worker 推进，客户端用 /runs/{id}/events 重放事件。
+    """
     session = await runtime.get_session(session_id, user.username)
     if session is None:
         raise HTTPException(status_code=404, detail="会话不存在")
@@ -153,9 +172,12 @@ async def create_run(
             use_rag=body.use_rag,
             memory=body.memory,
             max_steps=body.max_steps,
+            background=body.background,
         )
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+    if body.background:
+        return {"runId": run.id, "sessionId": run.session_id, "status": run.status}
     return _stream(run.id)
 
 
@@ -169,7 +191,9 @@ async def submit_tool_result(
     if run is None or run.username != user.username:
         raise HTTPException(status_code=404, detail="运行不存在")
     try:
-        await runtime.submit_tool_result(run_id, body.call_id, body.result, body.error)
+        await runtime.submit_tool_result(
+            run_id, body.call_id, body.result, body.error, body.approved
+        )
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     return _stream(run_id)
@@ -182,6 +206,28 @@ async def get_run(run_id: str, user: CurrentUser = Depends(get_internal_or_user)
         raise HTTPException(status_code=404, detail="运行不存在")
     pending = await runtime.pending_client_calls(run_id)
     return _run_view(run, pending)
+
+
+@router.get("/runs/{run_id}/events")
+async def get_run_events(
+    run_id: str,
+    after: int = Query(default=0, ge=0),
+    limit: int = Query(default=200, ge=1, le=1000),
+    user: CurrentUser = Depends(get_internal_or_user),
+) -> dict:
+    """后台运行的事件重放：按 seq 游标补齐，长任务重进页面后不必从头再跑。"""
+    run = await runtime.get_run(run_id)
+    if run is None or run.username != user.username:
+        raise HTTPException(status_code=404, detail="运行不存在")
+    events = await runtime.get_run_events(run_id, after=after, limit=limit)
+    return {
+        "runId": run_id,
+        "status": run.status,
+        "step": run.step,
+        "error": run.error,
+        "events": [{"seq": seq, "payload": payload} for seq, payload in events],
+        "nextAfter": events[-1][0] if events else after,
+    }
 
 
 @router.post("/runs/{run_id}/cancel")

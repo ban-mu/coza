@@ -200,10 +200,11 @@ export interface AgentRunRequest {
  *
  * 与服务端 agent_runtime.run_events 的 yield 一一对应：
  *   run:start / status / delta / tool_call / tool_result / tool_request /
- *   awaiting_tool / metrics / done / error
+ *   approval_request / awaiting_tool / metrics / done / error
  *
  * 与 assistant 链路的关键差异：收到 tool_request + awaiting_tool 后流就结束了，
  * 客户端执行完本地工具要用 POST tool-result 换一条新流继续。
+ * 其中 requiresApproval 的工具（读文件 / 执行命令）必须由用户确认后才执行。
  */
 export type AgentRunEvent =
   | { type: 'run:start'; runId: string; sessionId: string }
@@ -211,12 +212,29 @@ export type AgentRunEvent =
   | { type: 'delta'; text: string }
   | { type: 'tool_call'; callId: string; name: string; args: unknown; source: 'server' }
   | { type: 'tool_result'; callId: string; name: string; preview: string; source: 'server' }
-  | { type: 'tool_request'; runId: string; callId: string; name: string; args: Record<string, unknown> }
+  | {
+      type: 'tool_request'
+      runId: string
+      callId: string
+      name: string
+      args: Record<string, unknown>
+      /** true 表示该工具属于敏感操作，执行前需要人工审批 */
+      requiresApproval?: boolean
+    }
+  | {
+      /** 审批请求：客户端弹确认框，用户的选择随 tool-result 的 approved 回传 */
+      type: 'approval_request'
+      runId: string
+      callId: string
+      name: string
+      args: Record<string, unknown>
+      reason: string
+    }
   | {
       type: 'awaiting_tool'
       runId: string
       /** 仅含标识，args 已通过前面的 tool_request 逐个下发 */
-      pending: Array<{ callId: string; name: string }>
+      pending: Array<{ callId: string; name: string; requiresApproval?: boolean }>
     }
   | {
       type: 'metrics'

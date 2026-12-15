@@ -103,22 +103,58 @@ class AgentToolCall(Base):
     args_json: Mapped[str] = mapped_column(Text, default="{}")
     source: Mapped[str] = mapped_column(String(16), default="client")  # server / client
     status: Mapped[str] = mapped_column(String(24), default="pending")  # pending/succeeded/failed
+    # 敏感工具（读文件 / 执行命令）必须由用户在桌面端确认后才能执行
+    requires_approval: Mapped[int] = mapped_column(Integer, default=0)
+    # not_required / pending / approved / rejected
+    approval: Mapped[str] = mapped_column(String(24), default="not_required")
     result: Mapped[str] = mapped_column(Text, default="")
     error: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[float] = mapped_column(Float)
     completed_at: Mapped[float] = mapped_column(Float, default=0)
 
 
+class AgentRunEvent(Base):
+    """后台 worker 推进运行时产生的事件流。
+
+    事件落库后前端断线重进可以按 seq 游标重放，不必让循环依赖某条 HTTP 连接。
+    """
+
+    __tablename__ = "agent_run_events"
+    __table_args__ = (UniqueConstraint("run_id", "seq", name="uq_agent_run_events_seq"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(String(32), index=True)
+    seq: Mapped[int] = mapped_column(Integer)
+    payload: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[float] = mapped_column(Float)
+
+
 def _migrate(sync_conn) -> None:
     """轻量迁移：兼容已存在的库（补列）。"""
     inspector = inspect(sync_conn)
-    if "agent_messages" not in set(inspector.get_table_names()):
-        return
-    columns = {column["name"] for column in inspector.get_columns("agent_messages")}
-    if "client_message_id" not in columns:
-        sync_conn.execute(
-            text("ALTER TABLE agent_messages ADD COLUMN client_message_id VARCHAR(64)")
-        )
+    tables = set(inspector.get_table_names())
+    if "agent_messages" in tables:
+        columns = {column["name"] for column in inspector.get_columns("agent_messages")}
+        if "client_message_id" not in columns:
+            sync_conn.execute(
+                text("ALTER TABLE agent_messages ADD COLUMN client_message_id VARCHAR(64)")
+            )
+    if "agent_tool_calls" in tables:
+        columns = {column["name"] for column in inspector.get_columns("agent_tool_calls")}
+        if "requires_approval" not in columns:
+            sync_conn.execute(
+                text(
+                    "ALTER TABLE agent_tool_calls "
+                    "ADD COLUMN requires_approval INT NOT NULL DEFAULT 0"
+                )
+            )
+        if "approval" not in columns:
+            sync_conn.execute(
+                text(
+                    "ALTER TABLE agent_tool_calls "
+                    "ADD COLUMN approval VARCHAR(24) NOT NULL DEFAULT 'not_required'"
+                )
+            )
 
 
 async def init_db() -> None:

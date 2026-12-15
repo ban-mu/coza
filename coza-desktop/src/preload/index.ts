@@ -51,7 +51,13 @@ const api: CoastApi = {
     readFile: (relPath, range) => ipcRenderer.invoke(IPC.workspaceRead, relPath, range),
     list: (relPath, depth) => ipcRenderer.invoke(IPC.workspaceList, relPath, depth),
     search: (query, relPath, maxResults) =>
-      ipcRenderer.invoke(IPC.workspaceSearch, query, relPath, maxResults)
+      ipcRenderer.invoke(IPC.workspaceSearch, query, relPath, maxResults),
+    shell: (command, cwd) => ipcRenderer.invoke(IPC.workspaceShell, command, cwd)
+  },
+
+  /* ===== 敏感操作的人工审批 ===== */
+  dialog: {
+    confirm: (options) => ipcRenderer.invoke(IPC.dialogConfirm, options)
   },
 
   /* ===== 会话 ===== */
