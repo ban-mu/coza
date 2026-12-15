@@ -4,19 +4,28 @@
 - 桌面端本地 JSON 只作为缓存，断线/换机后从服务端恢复；
 - Agent 循环挂起时不保存生成器，只保存状态，重启后可按 run_id 续跑。
 
-默认 SQLite（零依赖本地跑通），生产通过 DATABASE_URL 切 MySQL/PostgreSQL。
+配置 DB_HOST/DB_USER 等环境变量连接 MySQL。
 """
 
 import time
 import uuid
 
-from sqlalchemy import Float, Integer, String, Text, UniqueConstraint, inspect, text
+from sqlalchemy import Float, Index, Integer, String, Text, UniqueConstraint, inspect, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from .config import settings
 
-engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+engine = create_async_engine(
+    settings.database_dsn,
+    pool_pre_ping=True,
+    # SSE 请求期间连接会一直占用，池要留余量并定期回收，避免 MySQL 侧 wait_timeout 断连
+    pool_size=10,
+    max_overflow=20,
+    pool_recycle=1800,
+    pool_timeout=30,
+    isolation_level="READ COMMITTED",
+)
 SessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
 
@@ -34,9 +43,10 @@ class Base(DeclarativeBase):
 
 class AgentSession(Base):
     __tablename__ = "agent_sessions"
+    __table_args__ = (Index("ix_agent_sessions_user_updated", "username", "updated_at"),)
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    username: Mapped[str] = mapped_column(String(128), index=True)
+    username: Mapped[str] = mapped_column(String(128))
     title: Mapped[str] = mapped_column(String(200), default="新会话")
     created_at: Mapped[float] = mapped_column(Float)
     updated_at: Mapped[float] = mapped_column(Float)
@@ -54,21 +64,23 @@ class AgentMessage(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    session_id: Mapped[str] = mapped_column(String(64), index=True)
+    # session_id 的查询由下面两个唯一索引的最左前缀覆盖，不再单独建单列索引
+    session_id: Mapped[str] = mapped_column(String(64))
     seq: Mapped[int] = mapped_column(Integer)
     kind: Mapped[str] = mapped_column(String(16))  # human / ai / tool / system
     content: Mapped[str] = mapped_column(Text, default="")
     payload: Mapped[str] = mapped_column(Text, default="{}")
     # 客户端生成的提问 ID，用于重试/重复投递的幂等判断；助手消息为空
-    client_message_id: Mapped[str | None] = mapped_column(String(64), index=True, default=None)
+    client_message_id: Mapped[str | None] = mapped_column(String(64), default=None)
     created_at: Mapped[float] = mapped_column(Float)
 
 
 class AgentRun(Base):
     __tablename__ = "agent_runs"
+    __table_args__ = (Index("ix_agent_runs_session_status", "session_id", "status"),)
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
-    session_id: Mapped[str] = mapped_column(String(64), index=True)
+    session_id: Mapped[str] = mapped_column(String(64))
     username: Mapped[str] = mapped_column(String(128), index=True)
     # running / awaiting_tool / completed / failed / cancelled
     status: Mapped[str] = mapped_column(String(24), default="running")
@@ -98,7 +110,7 @@ class AgentToolCall(Base):
 
 
 def _migrate(sync_conn) -> None:
-    """轻量迁移：兼容已存在的 SQLite/MySQL 库。"""
+    """轻量迁移：兼容已存在的库（补列）。"""
     inspector = inspect(sync_conn)
     if "agent_messages" not in set(inspector.get_table_names()):
         return

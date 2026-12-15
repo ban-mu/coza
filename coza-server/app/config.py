@@ -1,6 +1,7 @@
 """服务配置：全部支持通过环境变量 / .env 覆盖。"""
 
 from pathlib import Path
+from urllib.parse import quote_plus
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -48,16 +49,30 @@ class Settings(BaseSettings):
     agent_tool_timeout: float = 15.0
     agent_use_rag: bool = True
 
-    # 企业版 Agent 运行持久化。默认 SQLite，生产可切 MySQL/PostgreSQL：
-    #   mysql+aiomysql://user:pass@host:3306/coast_agent
-    #   postgresql+asyncpg://user:pass@host:5432/coast_agent
-    database_url: str = "sqlite+aiosqlite:///./data/agent.db"
+    # 企业版 Agent 运行持久化：MySQL。
+    # DATABASE_URL 给完整串时优先使用，否则用 DB_* 拼装。
+    database_url: str = ""
+    db_host: str = "127.0.0.1"
+    db_port: int = 3306
+    db_user: str = "coast_agent"
+    db_password: str = ""
+    db_name: str = "coast_agent"
 
     cors_origins: str = "*"
 
     @property
     def allowed_origins(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def database_dsn(self) -> str:
+        """实际使用的连接串：显式 DATABASE_URL 优先，否则按 DB_* 拼 MySQL。"""
+        if self.database_url:
+            return self.database_url
+        return (
+            f"mysql+aiomysql://{quote_plus(self.db_user)}:{quote_plus(self.db_password)}"
+            f"@{self.db_host}:{self.db_port}/{self.db_name}?charset=utf8mb4"
+        )
 
     def ensure_dirs(self) -> None:
         Path(self.upload_dir).mkdir(parents=True, exist_ok=True)

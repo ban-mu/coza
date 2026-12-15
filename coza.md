@@ -9,7 +9,7 @@ Coza 是一个 AI 研发协作桌面工作台。三个子项目放在同一个 G
 | [coza-desktop](coza-desktop/README.md) | 5173（Vite 开发页面） | Electron + React。管理会话、工作区、文件引用和流式交互。Renderer 请求网关并消费 SSE，通过 `window.coast` 操作本地文件和会话。 |
 | [coza-gateway](coza-gateway/README.md) | 8787 | Express + MySQL。负责登录、鉴权、模型路由、厂商密钥池、配额和审计。 |
 | [coza-server](coza-server/README.md) | 8000 | FastAPI + LangChain。负责上下文、历史摘要、Agent 工具编排和 RAG。 |
-| MySQL | 3306 | 保存网关的用户、模型目录、加密凭据和调用记录。服务端持久化 Agent 默认另用 SQLite。 |
+| MySQL | 3306 | 保存网关的用户、模型目录、加密凭据和调用记录；服务端 Agent 数据另用同实例的 `coast_agent` 库。 |
 
 ~~~text
 Electron Renderer
@@ -140,7 +140,7 @@ Invoke-RestMethod http://127.0.0.1:8000/api/health
 
 ## 5. 持久化 Agent API
 
-桌面端当前使用上面的助手流及本地会话。网关和服务端还提供 `/api/agent/*`，将会话、消息、运行和工具请求写入数据库。默认连接为 `sqlite+aiosqlite:///./data/agent.db`，首次启动建表。需要更换数据库时通过 `DATABASE_URL` 配置并安装对应的异步驱动。
+桌面端当前使用上面的助手流及本地会话。网关和服务端还提供 `/api/agent/*`，将会话、消息、运行和工具请求写入数据库。数据落在 MySQL 的 `coast_agent` 库（与网关同实例、独立库和专用账号 `coast_agent`），首次启动自动建表，建库脚本为 `coza-server/sql/init_mysql.sql`。
 
 | 路径 | 用途 |
 | --- | --- |
@@ -156,5 +156,5 @@ Invoke-RestMethod http://127.0.0.1:8000/api/health
 ## 6. Git 与换机迁移
 
 - 根目录的 [.gitignore](.gitignore) 排除了 MySQL 目录与 ZIP、`.venv`、`node_modules`、`.env`、构建产物、运行数据和日志。源码、依赖锁文件、依赖清单和 `.env.example` 随仓库提交。子项目原有的忽略规则可以保留。
-- 换电脑保留网关数据时，应单独备份 MySQL 和本机环境配置，并保留原加密主密钥。服务端知识库数据位于 `coza-server/data`，包含向量、文档索引和上传原件。需要保留持久化 Agent 会话时，再备份该目录下的 `agent.db`。
+- 换电脑保留网关数据时，应单独备份 MySQL 和本机环境配置，并保留原加密主密钥。服务端知识库数据位于 `coza-server/data`，包含向量、文档索引和上传原件。服务端 Agent 会话已与网关同库实例，备份 MySQL 时把 `coast_gateway` 和 `coast_agent` 两个库一起备份即可。
 - Electron 的本地会话和偏好位于应用的 `userData/data`，独立于服务器数据库。共用的架构和操作文档写在这里，各工程的实现说明留在子项目 README。

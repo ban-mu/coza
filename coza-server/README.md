@@ -6,7 +6,7 @@ Coza Server 是 Coza 的 AI 执行服务，负责准备模型上下文、检索�
 
 ## 技术栈
 
-Python 3.10+、FastAPI、Uvicorn、Pydantic 2、LangChain 和 OpenAI 兼容模型接口。Agent 状态使用 SQLAlchemy 异步访问 SQLite，默认驱动为 aiosqlite。知识库使用 pypdf、LangChain 文本切分与 Embedding，向量以 JSON 保存，通过 NumPy 计算余弦相似度。
+Python 3.10+、FastAPI、Uvicorn、Pydantic 2、LangChain 和 OpenAI 兼容模型接口。Agent 状态使用 SQLAlchemy 异步访问 MySQL（驱动 aiomysql，与网关同实例、独立库 `coast_agent`）。知识库使用 pypdf、LangChain 文本切分与 Embedding，向量以 JSON 保存，通过 NumPy 计算余弦相似度。
 
 ## 本地启动
 
@@ -31,7 +31,15 @@ if (!(Test-Path .env)) { Copy-Item .env.example .env }
 | `LLM_MODEL`、`SUMMARY_MODEL` | 可用 `qwen-flash`。摘要模型留空时使用主模型。 |
 | `EMBEDDING_MODEL` | 默认 `text-embedding-v3`。Embedding 地址和凭据留空时复用 LLM 配置。 |
 | `AGENT_USE_RAG`、`RAG_TOP_K` | 检索开关与返回切片数，默认 `true` 和 `4` |
-| `DATABASE_URL` | 默认 `sqlite+aiosqlite:///./data/agent.db`，可省略。使用其他数据库时需自行安装对应的异步驱动。 |
+| `DB_HOST`、`DB_PORT`、`DB_USER`、`DB_PASSWORD`、`DB_NAME` | Agent 数据持久化到 MySQL 的连接参数，默认 `127.0.0.1:3306`、用户和库均为 `coast_agent`。 |
+| `DATABASE_URL` | 可选，直接给完整连接串（如 `mysql+aiomysql://user:pass@127.0.0.1:3306/coast_agent`），优先级高于 `DB_*`。 |
+
+首次使用前先建库和专用账号：
+
+```powershell
+# 建库 coast_agent 与专用账号 coast_agent（与网关库 coast_gateway 同实例、独立库）
+Get-Content .\sql\init_mysql.sql | & "D:\D\ai\coza\mysql-8.0.40-winx64\bin\mysql.exe" --user=root --password
+```
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
@@ -67,6 +75,6 @@ Invoke-RestMethod http://127.0.0.1:8000/api/health
 | `/api/rag/documents`、`/api/rag/clear` | 知识库文档管理 |
 | `/api/agent/sessions`、`/api/agent/runs/{run_id}/...` | 管理持久化会话、运行和工具结果 |
 
-- `data/agent.db` 是默认 Agent 数据库，首次启动建表。
+- Agent 会话、消息、运行和工具调用写入 MySQL 库 `coast_agent`，首次启动自动建表。
 - `data/vectors.json`、`data/rag_docs.json`、`data/uploads/` 保存向量、文档索引和上传原件。上传进度保存在当前进程内，重启后旧任务 ID 会失效。
 - [app/main.py](app/main.py) 是应用入口，[app/routers/assistant.py](app/routers/assistant.py) 定义桌面流，[app/agent_runtime.py](app/agent_runtime.py) 管理持久化 Agent 运行，[app/rag.py](app/rag.py) 实现知识库入库和召回。
