@@ -17,6 +17,13 @@ const STAGE_LABELS = {
   stopping: '正在停止…'
 }
 
+/** 工具名是给模型看的，界面展示用中文，未登记的新工具回退成原始名字 */
+const TOOL_LABELS: Record<string, string> = {
+  list_workspace_dir: '列目录',
+  read_workspace_file: '读文件',
+  search_workspace: '搜索工作区'
+}
+
 const MessageRow = memo(function MessageRow({ message }: { message: ChatMessage }) {
   const metrics = message.metrics
   const [copyLabel, setCopyLabel] = useState('复制回复')
@@ -134,15 +141,38 @@ export function ChatView() {
               </div>
               {run.tools.length > 0 && (
                 <div className={styles.tools}>
-                  {run.tools.map((tool, index) => (
-                    <span
-                      key={`${tool.name}-${index}`}
-                      className={styles.toolChip}
-                      title={tool.args || tool.name}
-                    >
-                      <Icon name="cpu" size={11} />
-                      {tool.name}
-                    </span>
+                  {run.tools.map((tool) => (
+                    <div className={styles.toolRow} key={tool.callId}>
+                      <div
+                        className={`${styles.toolChip} ${styles[`tool_${tool.status}`]}`}
+                        title={tool.args || tool.name}
+                      >
+                        <Icon
+                          name={tool.status === 'success' ? 'check' : tool.status === 'error' ? 'close' : 'cpu'}
+                          size={11}
+                        />
+                        <span className={styles.toolName}>{TOOL_LABELS[tool.name] ?? tool.name}</span>
+                        <span className={styles.toolState}>
+                          {tool.status === 'running'
+                            ? '执行中…'
+                            : tool.status === 'error'
+                              ? '失败'
+                              : tool.durationMs !== undefined
+                                ? `${tool.durationMs}ms`
+                                : '完成'}
+                        </span>
+                      </div>
+                      {tool.status === 'success' && tool.preview && (
+                        <div className={styles.toolPreview} title={tool.preview}>
+                          {tool.preview}
+                        </div>
+                      )}
+                      {tool.status === 'error' && tool.error && (
+                        <div className={styles.toolError} role="status">
+                          {tool.error}
+                        </div>
+                      )}
+                    </div>
                   ))}
                 </div>
               )}

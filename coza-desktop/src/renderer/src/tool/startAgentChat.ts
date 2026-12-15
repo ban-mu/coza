@@ -43,6 +43,12 @@ interface StreamOutcome {
   awaiting: Array<{ callId: string; name: string }>
 }
 
+/** 工具结果压成单行并截断，只用于界面展示，不影响回传给模型的内容 */
+function summarize(text: string): string {
+  const flat = String(text ?? '').replace(/\s+/g, ' ').trim()
+  return flat.length > 160 ? flat.slice(0, 160) + '…' : flat
+}
+
 /**
  * 消费一条 Agent 流。
  * @returns done：本轮结束；awaiting_tool：需要执行本地工具后回传
@@ -86,14 +92,26 @@ async function streamOnce(
           else batch ??= setTimeout(flush, FLUSH_INTERVAL)
           break
         case 'tool_call':
+          // 服务端工具：先打 running，等 tool_result 再更新成 success
           handleRunEvent({
             type: 'run:tool',
             runId: uiRunId,
+            callId: event.callId,
             name: event.name,
-            args: typeof event.args === 'string' ? event.args : JSON.stringify(event.args ?? {})
+            args: typeof event.args === 'string' ? event.args : JSON.stringify(event.args ?? {}),
+            status: 'running'
           })
           break
         case 'tool_result':
+          handleRunEvent({
+            type: 'run:tool',
+            runId: uiRunId,
+            callId: event.callId,
+            name: event.name,
+            args: '',
+            status: 'success',
+            preview: summarize(event.preview)
+          })
           break
         case 'tool_request':
           onToolRequest({ callId: event.callId, name: event.name, args: event.args ?? {} })
@@ -232,12 +250,42 @@ export async function startAgentChat(input: { text: string }): Promise<void> {
           args: {} as Record<string, unknown>
         }
         handleRunEvent({ type: 'run:status', runId, stage: 'working' })
+        // 本地工具由客户端执行：先亮出 running，执行完再补 success / error
+        handleRunEvent({
+          type: 'run:tool',
+          runId,
+          callId: call.callId,
+          name: call.name,
+          args: JSON.stringify(call.args ?? {}),
+          status: 'running'
+        })
+        const startedAt = Date.now()
         let output = ''
         let error = ''
         try {
           output = await runLocalTool(call.name, call.args)
+          handleRunEvent({
+            type: 'run:tool',
+            runId,
+            callId: call.callId,
+            name: call.name,
+            args: '',
+            status: 'success',
+            preview: summarize(output),
+            durationMs: Date.now() - startedAt
+          })
         } catch (toolError) {
           error = toolError instanceof Error ? toolError.message : '工具执行失败'
+          handleRunEvent({
+            type: 'run:tool',
+            runId,
+            callId: call.callId,
+            name: call.name,
+            args: '',
+            status: 'error',
+            error,
+            durationMs: Date.now() - startedAt
+          })
         }
         if (get().run?.id !== runId) return
 

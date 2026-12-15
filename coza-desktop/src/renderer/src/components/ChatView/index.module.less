@@ -222,24 +222,69 @@
 
 .tools {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 6px;
+}
+
+.toolRow {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: 100%;
 }
 
 .toolChip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-width: 320px;
+  max-width: 360px;
   padding: 2px 8px;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
   color: @text-secondary;
   background: @bg-muted;
   border: 1px solid @border;
   border-radius: 999px;
+}
+
+/* 三种状态的视觉区分：执行中灰、成功绿、失败红 */
+.tool_success {
+  color: @success;
+  border-color: @success;
+}
+
+.tool_error {
+  color: @danger;
+  border-color: @danger;
+}
+
+.toolName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.toolState {
+  flex-shrink: 0;
+}
+
+/* 成功时展示结果摘要，失败时展示错误原文 */
+.toolPreview {
+  max-width: 520px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: @text-secondary;
+  opacity: 0.85;
+}
+
+.toolError {
+  max-width: 520px;
+  font-size: 11px;
+  color: @danger;
+  word-break: break-all;
 }
 
 /* ===== 流式 Markdown 的列表、引用、分隔线与代码复制 ===== */

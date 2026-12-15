@@ -62,11 +62,40 @@ export interface AppSettings {
   localTools: boolean
 }
 
+/** 工具调用在界面上的三种状态 */
+export type RunToolStatus = 'running' | 'success' | 'error'
+
+/** 本轮工具调用轨迹，只在生成期间展示，不落库 */
+export interface RunToolTrace {
+  /** 服务端下发的调用 ID，用它对同一次调用做状态更新 */
+  callId: string
+  name: string
+  /** 参数 JSON 字符串，用于鼠标悬停展示 */
+  args: string
+  status: RunToolStatus
+  /** 成功时回传给模型的结果摘要 */
+  preview?: string
+  /** 失败原因，原样展示给用户 */
+  error?: string
+  /** 执行耗时（毫秒） */
+  durationMs?: number
+}
+
 export type AgentEvent =
   | { type: 'run:start'; runId: string; session: Session }
   | { type: 'run:status'; runId: string; stage: AssistantStage }
   | { type: 'run:delta'; runId: string; text: string }
-  | { type: 'run:tool'; runId: string; name: string; args: string }
+  | {
+      type: 'run:tool'
+      runId: string
+      callId: string
+      name: string
+      args: string
+      status: RunToolStatus
+      preview?: string
+      error?: string
+      durationMs?: number
+    }
   | { type: 'run:end'; runId: string; session: Session; persistenceError?: string }
 
 export type SendPayload = {

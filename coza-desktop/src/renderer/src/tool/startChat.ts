@@ -1,4 +1,12 @@
-import type { AgentEvent, ChatMessage, ChatResult, PreparedChat, SendPayload, Session } from '@shared/types'
+import type {
+  AgentEvent,
+  ChatMessage,
+  ChatResult,
+  PreparedChat,
+  RunToolTrace,
+  SendPayload,
+  Session
+} from '@shared/types'
 import { AssistantRequestError, streamAssistant } from './assistantStream'
 import { useAppStore } from '@/store/appStore'
 
@@ -61,7 +69,15 @@ async function runAssistant(
               emit({ type: 'run:status', runId, stage: event.stage })
               break
             case 'tool':
-              emit({ type: 'run:tool', runId, name: event.name, args: event.args })
+              // 普通助手链路的工具在服务端已执行完，只回报结果，没有中间态
+              emit({
+                type: 'run:tool',
+                runId,
+                callId: `server-${event.name}`,
+                name: event.name,
+                args: event.args,
+                status: 'success'
+              })
               break
             case 'metrics':
               result.metrics = event.metrics
@@ -134,14 +150,35 @@ export function handleRunEvent(event: AgentEvent): void {
         }
       })
       break
-    case 'run:tool':
-      set({
-        run: {
-          ...run,
-          tools: [...run.tools.slice(-7), { name: event.name, args: event.args }]
+    case 'run:tool': {
+      // 同一次调用会先后收到 running / success / error，按 callId 原地更新而不是追加
+      const tools = run.tools.slice()
+      const index = tools.findIndex((tool) => tool.callId === event.callId)
+      const trace: RunToolTrace = {
+        callId: event.callId,
+        name: event.name,
+        args: event.args,
+        status: event.status,
+        preview: event.preview,
+        error: event.error,
+        durationMs: event.durationMs
+      }
+      if (index >= 0) {
+        const prev = tools[index]
+        tools[index] = {
+          ...prev,
+          status: trace.status,
+          args: trace.args || prev.args,
+          preview: trace.preview ?? prev.preview,
+          error: trace.error ?? prev.error,
+          durationMs: trace.durationMs ?? prev.durationMs
         }
-      })
+      } else {
+        tools.push(trace)
+      }
+      set({ run: { ...run, tools: tools.slice(-8) } })
       break
+    }
     case 'run:end':
       set({
         run: null,

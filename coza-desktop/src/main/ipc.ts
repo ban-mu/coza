@@ -101,6 +101,7 @@ async function readWorkspaceFile(
   relPath: string,
   range?: { startLine?: number; endLine?: number }
 ): Promise<WorkspaceFileContent> {
+  console.log(relPath, 'relPath')
   const root = getSettings().workspaceRoot
   if (!root) throw new Error('尚未选择主工作区，请先选择主工作区')
   const requested = String(relPath ?? '').trim().replace(/^[\\/]+/, '')

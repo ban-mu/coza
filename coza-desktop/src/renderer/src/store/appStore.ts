@@ -7,6 +7,7 @@ import type {
   AuthSession,
   ChatMessage,
   FileAttachment,
+  RunToolTrace,
   Session,
   SessionMeta,
   WorkspaceFileContent
@@ -23,8 +24,8 @@ interface ActiveRun {
   startedAt: number
   /** 收到第一个非空增量时间 */
   firstTokenAt: number | null
-  /** 服务端工具调用轨迹，仅在本轮生成期间展示 */
-  tools: Array<{ name: string; args: string }>
+  /** 本轮工具调用轨迹（执行中/成功/失败），仅在本轮生成期间展示 */
+  tools: RunToolTrace[]
 }
 
 interface AppState {

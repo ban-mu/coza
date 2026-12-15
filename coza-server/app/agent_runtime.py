@@ -6,11 +6,13 @@
 
 import asyncio
 import json
+import logging
 import time
 from typing import Any, AsyncIterator
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import StructuredTool
+from langchain_openai import ChatOpenAI
 from sqlalchemy import delete, func, select
 
 from . import rag
@@ -54,6 +56,16 @@ CLIENT_TOOL_NAMES = {tool.name for tool in CLIENT_TOOLS}
 ALL_TOOLS = [*TOOLS, *CLIENT_TOOLS]
 
 MAX_TOOL_RESULT_CHARS = 16_000
+
+# 上下文压缩：历史超过阈值就把较早的轮次折叠成摘要，只保留最近几轮原文。
+# 目的：多步 Agent 每一步都会把全部历史重新发给模型，工具结果若不折叠会成倍放大开销。
+MAX_CONTEXT_CHARS = 24_000
+KEEP_RECENT_ROUNDS = 4
+SUMMARY_EXCERPT_CHARS = 24_000
+SUMMARY_CACHE_MAX_ENTRIES = 128
+_summary_cache: dict[tuple[str, int], str] = {}
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------- 消息序列化
@@ -329,9 +341,115 @@ def _build_system(run: AgentRun) -> str:
     return "\n\n".join(parts)
 
 
-async def _load_lc_messages(session_id: str) -> list[Any]:
+def _plain_text(message: Any) -> str:
+    content = message.content
+    if isinstance(content, str):
+        return content
+    try:
+        return json.dumps(content, ensure_ascii=False)
+    except TypeError:
+        return str(content)
+
+
+def _split_rounds(messages: list[Any]) -> list[list[Any]]:
+    """按 HumanMessage 切分轮次，保证 ToolMessage 不会和它对应的 AIMessage 被拆到两边。"""
+    rounds: list[list[Any]] = []
+    for message in messages:
+        if isinstance(message, HumanMessage) or not rounds:
+            rounds.append([message])
+        else:
+            rounds[-1].append(message)
+    return rounds
+
+
+def _summary_excerpt(rounds: list[list[Any]]) -> str:
+    """把被折叠的轮次压成一段供摘要模型阅读的文本，逐条限长，总量再兜一次底。"""
+    lines: list[str] = []
+    used = 0
+    for message in [item for round_ in rounds for item in round_][-24:]:
+        if isinstance(message, HumanMessage):
+            label = "用户"
+        elif isinstance(message, ToolMessage):
+            label = f"工具[{message.name or '结果'}]"
+        else:
+            label = "助手"
+        text = _plain_text(message).strip()
+        if not text:
+            continue
+        line = f"{label}: {text[:2000]}"
+        if used + len(line) > SUMMARY_EXCERPT_CHARS:
+            break
+        used += len(line)
+        lines.append(line)
+    return "\n".join(lines)
+
+
+async def _summarize_rounds(excerpt: str) -> str:
+    try:
+        summarizer = ChatOpenAI(
+            model=settings.summary_model or settings.llm_model,
+            api_key=settings.llm_api_key,
+            base_url=settings.llm_base_url,
+            temperature=0,
+            max_tokens=600,
+            max_retries=0,
+        )
+        result = await asyncio.wait_for(
+            summarizer.ainvoke(
+                [
+                    (
+                        "system",
+                        "用简体中文总结以上对话，保留用户目标、已确认的结论、涉及的文件路径与代码位置，"
+                        "以及还没完成的待办。只输出摘要，不要寒暄。",
+                    ),
+                    ("user", excerpt),
+                ]
+            ),
+            timeout=settings.summary_timeout,
+        )
+    except Exception as error:  # noqa: BLE001 - 摘要失败不能阻断对话
+        logger.warning("agent 上下文摘要失败，本次保留原文 (%s)", type(error).__name__)
+        return ""
+    if isinstance(result.content, str):
+        return result.content.strip()[:1500]
+    return ""
+
+
+async def _compress_context(session_id: str, messages: list[Any]) -> tuple[list[Any], str]:
+    """超长历史折叠：较早轮次压成一条摘要，最近几轮保留原文。
+
+    返回 (要发给模型的消息, 摘要文本)，摘要文本由调用方拼进 system，避免出现多个 system 消息。
+    """
+    if sum(len(_plain_text(message)) for message in messages) <= MAX_CONTEXT_CHARS:
+        return messages, ""
+
+    rounds = _split_rounds(messages)
+    if len(rounds) <= KEEP_RECENT_ROUNDS:
+        return messages, ""
+
+    older = rounds[:-KEEP_RECENT_ROUNDS]
+    kept = [message for round_ in rounds[-KEEP_RECENT_ROUNDS:] for message in round_]
+    dropped = sum(len(round_) for round_ in older)
+
+    cache_key = (session_id, dropped)
+    summary = _summary_cache.get(cache_key, "")
+    if not summary:
+        excerpt = _summary_excerpt(older)
+        summary = await _summarize_rounds(excerpt) if excerpt else ""
+        if not summary:
+            # 摘要失败时宁可多带一些原文，也不能悄悄丢掉上下文
+            return messages, ""
+        if len(_summary_cache) >= SUMMARY_CACHE_MAX_ENTRIES:
+            _summary_cache.clear()
+        _summary_cache[cache_key] = summary
+
+    return kept, summary
+
+
+async def _load_lc_messages(session_id: str) -> tuple[list[Any], str]:
     rows = await get_session_messages(session_id)
-    return [deserialize_message(json.loads(row.payload)) for row in rows]
+    messages = [deserialize_message(json.loads(row.payload)) for row in rows]
+    return await _compress_context(session_id, messages)
 
 
 async def _maybe_rag_context(run: AgentRun, lc_messages: list[Any]) -> str:
@@ -401,8 +519,10 @@ async def run_events(run_id: str) -> AsyncIterator[dict[str, Any]]:
         await _update_run(run_id, step=step, status="running")
         yield {"type": "status", "stage": "generating", "step": step}
 
-        history = await _load_lc_messages(fresh.session_id)
+        history, early_summary = await _load_lc_messages(fresh.session_id)
         system = _build_system(fresh)
+        if early_summary:
+            system += "\n\n早期对话摘要（较早的消息已折叠）：\n" + early_summary
         rag_context = await _maybe_rag_context(fresh, history)
         if rag_context:
             system += "\n\n知识库检索结果：\n" + rag_context[:6000]
