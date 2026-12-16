@@ -88,6 +88,8 @@ class AgentRun(Base):
     max_steps: Mapped[int] = mapped_column(Integer, default=6)
     use_rag: Mapped[int] = mapped_column(Integer, default=1)
     memory: Mapped[str] = mapped_column(Text, default="")
+    # plan：只读，产出改动方案；execute：用户确认后放开写工具
+    mode: Mapped[str] = mapped_column(String(16), default="plan")
     error: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[float] = mapped_column(Float)
     updated_at: Mapped[float] = mapped_column(Float)
@@ -138,6 +140,12 @@ def _migrate(sync_conn) -> None:
         if "client_message_id" not in columns:
             sync_conn.execute(
                 text("ALTER TABLE agent_messages ADD COLUMN client_message_id VARCHAR(64)")
+            )
+    if "agent_runs" in tables:
+        columns = {column["name"] for column in inspector.get_columns("agent_runs")}
+        if "mode" not in columns:
+            sync_conn.execute(
+                text("ALTER TABLE agent_runs ADD COLUMN mode VARCHAR(16) NOT NULL DEFAULT 'plan'")
             )
     if "agent_tool_calls" in tables:
         columns = {column["name"] for column in inspector.get_columns("agent_tool_calls")}

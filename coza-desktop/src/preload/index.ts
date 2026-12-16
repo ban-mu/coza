@@ -52,7 +52,9 @@ const api: CoastApi = {
     list: (relPath, depth) => ipcRenderer.invoke(IPC.workspaceList, relPath, depth),
     search: (query, relPath, maxResults) =>
       ipcRenderer.invoke(IPC.workspaceSearch, query, relPath, maxResults),
-    shell: (command, cwd) => ipcRenderer.invoke(IPC.workspaceShell, command, cwd)
+    shell: (command, cwd) => ipcRenderer.invoke(IPC.workspaceShell, command, cwd),
+    previewWrite: (request) => ipcRenderer.invoke(IPC.workspaceWritePreview, request),
+    applyWrite: (request) => ipcRenderer.invoke(IPC.workspaceWriteApply, request)
   },
 
   /* ===== 敏感操作的人工审批 ===== */

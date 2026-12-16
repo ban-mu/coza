@@ -1,4 +1,5 @@
 import type {
+  AgentRunEvent,
   AgentRunRequest,
   ChatMessage,
   ChatResult,
@@ -11,10 +12,13 @@ import {
   AgentRequestError,
   RUN_ERRORS,
   cancelAgentRun,
+  createBackgroundRun,
   ensureAgentSession,
-  streamAgent
+  pollRunEvents,
+  streamAgent,
+  submitBackgroundToolResult
 } from './agentStream'
-import { runLocalTool } from './localTools'
+import { WRITE_TOOLS, runLocalTool, toWriteRequest } from './localTools'
 import { handleRunEvent } from './startChat'
 
 /**
@@ -24,13 +28,17 @@ import { handleRunEvent } from './startChat'
  *   - 服务端一次只推进一步，遇到本地工具就把 tool_request 发下来并结束流；
  *   - 这里执行完工具后用 tool-result 换一条新流继续，直到服务端 done。
  *
- * 主进程负责真正的文件读取与安全校验，渲染层只做转发。
+ * 改代码走两阶段：方案阶段只读，模型用 submit_code_plan 提交方案后本轮结束，
+ * 用户确认后才开执行阶段（放开写工具），执行阶段走后台运行 + 事件重放，
+ * 多文件改造不会把一条 HTTP 连接挂到超时。
  */
 
 const FLUSH_INTERVAL = 32
 const FLUSH_CHARS = 1200
 /** 单轮对话内最多推进的步数，防止模型在工具之间来回打转 */
 const MAX_STEPS = 8
+/** 后台运行的轮询间隔；worker 侧本身是 1 秒一轮，再密没有意义 */
+const POLL_INTERVAL = 500
 
 interface PendingTool {
   callId: string
@@ -40,9 +48,33 @@ interface PendingTool {
   requiresApproval: boolean
 }
 
-interface StreamOutcome {
-  status: 'done' | 'awaiting_tool'
-  awaiting: Array<{ callId: string; name: string; requiresApproval?: boolean }>
+interface PendingCall {
+  callId: string
+  name: string
+  requiresApproval?: boolean
+}
+
+/** 一轮对话的流式状态，SSE 与后台轮询共用同一份 */
+interface RunState {
+  uiRunId: string
+  result: ChatResult
+  buffer: string
+  batch: ReturnType<typeof setTimeout> | undefined
+  /** 服务端运行 ID，工具结果回传与取消都靠它 */
+  serverRunId: string
+  /** 后台运行的已读事件游标，避免重复回放 */
+  eventSeq: number
+  /** tool_request 下发的完整参数，按 callId 缓存 */
+  pending: Map<string, PendingTool>
+  /** 当前需要客户端执行的工具 */
+  awaiting: PendingCall[]
+  /** 模型提交的改动方案，非空表示要过方案闸门 */
+  plan: string
+  failure: AgentRequestError | null
+  /** 只读工具在本次对话内只确认一次 */
+  approvedReadOnly: Set<string>
+  /** 方案阶段把上一步的工具结果作为下一条流的请求体 */
+  toolResultBody: Record<string, unknown> | null
 }
 
 /** 工具结果压成单行并截断，只用于界面展示，不影响回传给模型的内容 */
@@ -51,114 +83,331 @@ function summarize(text: string): string {
   return flat.length > 160 ? flat.slice(0, 160) + '…' : flat
 }
 
-/**
- * 消费一条 Agent 流。
- * @returns done：本轮结束；awaiting_tool：需要执行本地工具后回传
- */
+function flush(state: RunState): void {
+  clearTimeout(state.batch)
+  state.batch = undefined
+  if (!state.buffer) return
+  handleRunEvent({ type: 'run:delta', runId: state.uiRunId, text: state.buffer })
+  state.buffer = ''
+}
+
+/** 直接追加文本（非模型输出的提示语），同样走缓冲以免和流式正文抢渲染 */
+function appendText(state: RunState, text: string): void {
+  state.result.content += text
+  state.buffer += text
+  flush(state)
+}
+
+function handleEvent(state: RunState, event: AgentRunEvent): void {
+  switch (event.type) {
+    case 'run:start':
+      state.serverRunId = event.runId
+      break
+    case 'status':
+      handleRunEvent({ type: 'run:status', runId: state.uiRunId, stage: event.stage })
+      break
+    case 'delta':
+      if (!event.text) break
+      state.buffer += event.text
+      state.result.content += event.text
+      if (state.buffer.length >= FLUSH_CHARS) flush(state)
+      else state.batch ??= setTimeout(() => flush(state), FLUSH_INTERVAL)
+      break
+    case 'tool_call':
+      // 服务端工具：先打 running，等 tool_result 再更新成 success
+      handleRunEvent({
+        type: 'run:tool',
+        runId: state.uiRunId,
+        callId: event.callId,
+        name: event.name,
+        args: typeof event.args === 'string' ? event.args : JSON.stringify(event.args ?? {}),
+        status: 'running'
+      })
+      break
+    case 'tool_result':
+      handleRunEvent({
+        type: 'run:tool',
+        runId: state.uiRunId,
+        callId: event.callId,
+        name: event.name,
+        args: '',
+        status: 'success',
+        preview: summarize(event.preview)
+      })
+      break
+    case 'tool_request':
+      state.pending.set(event.callId, {
+        callId: event.callId,
+        name: event.name,
+        args: event.args ?? {},
+        requiresApproval: event.requiresApproval === true
+      })
+      break
+    case 'approval_request':
+      // 敏感操作：把审批理由挂到同一条工具轨迹上，界面显示「等待确认」
+      handleRunEvent({
+        type: 'run:tool',
+        runId: state.uiRunId,
+        callId: event.callId,
+        name: event.name,
+        args: '',
+        status: 'running',
+        preview: `等待你确认：${event.reason}`
+      })
+      break
+    case 'plan_ready':
+      state.plan = event.plan
+      break
+    case 'awaiting_tool':
+      state.awaiting = event.pending
+      break
+    case 'metrics':
+      state.result.metrics = {
+        tokens: event.tokens,
+        inputTokens: event.inputTokens,
+        outputTokens: event.outputTokens,
+        timeCost: event.timeCost
+      }
+      break
+    case 'done':
+      if (event.status === 'cancelled') state.result.status = 'aborted'
+      break
+    case 'error':
+      state.failure = new AgentRequestError(RUN_ERRORS[event.code] ?? '生成失败，请稍后重试。')
+      break
+  }
+}
+
+/** 消费一条 SSE 流（方案阶段用，边出字边展示） */
 async function streamOnce(
+  state: RunState,
   path: string,
   body: unknown,
-  uiRunId: string,
-  controller: AbortController,
-  result: ChatResult,
-  onToolRequest: (call: PendingTool) => void,
-  onServerRunId: (runId: string) => void
-): Promise<StreamOutcome> {
-  let outcome: StreamOutcome = { status: 'done', awaiting: [] }
-  let failure: AgentRequestError | null = null
-  let buffer = ''
-  let batch: ReturnType<typeof setTimeout> | undefined
-
-  const flush = (): void => {
-    clearTimeout(batch)
-    batch = undefined
-    if (!buffer) return
-    handleRunEvent({ type: 'run:delta', runId: uiRunId, text: buffer })
-    buffer = ''
-  }
-
+  signal: AbortSignal
+): Promise<void> {
   try {
-    await streamAgent(path, body, controller.signal, (event) => {
-      switch (event.type) {
-        case 'run:start':
-          onServerRunId(event.runId)
-          break
-        case 'status':
-          handleRunEvent({ type: 'run:status', runId: uiRunId, stage: event.stage })
-          break
-        case 'delta':
-          if (!event.text) break
-          buffer += event.text
-          result.content += event.text
-          if (buffer.length >= FLUSH_CHARS) flush()
-          else batch ??= setTimeout(flush, FLUSH_INTERVAL)
-          break
-        case 'tool_call':
-          // 服务端工具：先打 running，等 tool_result 再更新成 success
-          handleRunEvent({
-            type: 'run:tool',
-            runId: uiRunId,
-            callId: event.callId,
-            name: event.name,
-            args: typeof event.args === 'string' ? event.args : JSON.stringify(event.args ?? {}),
-            status: 'running'
-          })
-          break
-        case 'tool_result':
-          handleRunEvent({
-            type: 'run:tool',
-            runId: uiRunId,
-            callId: event.callId,
-            name: event.name,
-            args: '',
-            status: 'success',
-            preview: summarize(event.preview)
-          })
-          break
-        case 'tool_request':
-          onToolRequest({
-            callId: event.callId,
-            name: event.name,
-            args: event.args ?? {},
-            requiresApproval: event.requiresApproval === true
-          })
-          break
-        case 'approval_request':
-          // 敏感操作：把审批理由挂到同一条工具轨迹上，界面显示「等待确认」
-          handleRunEvent({
-            type: 'run:tool',
-            runId: uiRunId,
-            callId: event.callId,
-            name: event.name,
-            args: '',
-            status: 'running',
-            preview: `等待你确认：${event.reason}`
-          })
-          break
-        case 'awaiting_tool':
-          outcome = { status: 'awaiting_tool', awaiting: event.pending }
-          break
-        case 'metrics':
-          result.metrics = {
-            tokens: event.tokens,
-            inputTokens: event.inputTokens,
-            outputTokens: event.outputTokens,
-            timeCost: event.timeCost
-          }
-          break
-        case 'done':
-          outcome = { status: 'done', awaiting: [] }
-          break
-        case 'error':
-          failure = new AgentRequestError(RUN_ERRORS[event.code] ?? '生成失败，请稍后重试。')
-          break
-      }
-    })
+    await streamAgent(path, body, signal, (event) => handleEvent(state, event))
   } finally {
-    flush()
+    flush(state)
   }
-  if (failure !== null) throw failure
-  return outcome
+  if (state.failure !== null) throw state.failure
+}
+
+/**
+ * 消费一个后台运行（执行阶段用）。
+ * 事件由 worker 落库，这里按 seq 游标补齐，连接断了也不丢进度。
+ */
+async function pollOnce(state: RunState, signal: AbortSignal): Promise<string> {
+  try {
+    const status = await pollRunEvents(
+      state.serverRunId,
+      state.eventSeq,
+      signal,
+      (event) => handleEvent(state, event),
+      (seq) => {
+        state.eventSeq = seq
+      },
+      POLL_INTERVAL
+    )
+    return status
+  } finally {
+    flush(state)
+    if (state.failure !== null) {
+      const failure = state.failure
+      state.failure = null
+      throw failure
+    }
+  }
+}
+
+/**
+ * 敏感操作的人工审批。
+ * 写工具先算 diff 再把 diff 塞进弹窗，用户看到实际改动才决定；拒绝则不落盘。
+ */
+async function approveTool(
+  state: RunState,
+  call: PendingTool
+): Promise<{ approved?: boolean; error?: string }> {
+  if (WRITE_TOOLS.has(call.name)) {
+    const request = toWriteRequest(call.name, call.args)
+    if (!request) return { error: `不支持的工具：${call.name}` }
+    const preview = await window.coast.workspace.previewWrite(request)
+    const approved = await window.coast.dialog.confirm({
+      title: preview.created ? `是否允许新建 ${preview.path}？` : `是否允许修改 ${preview.path}？`,
+      detail: `改动统计：+${preview.additions} -${preview.deletions}\n\n${preview.diff}`
+    })
+    return { approved }
+  }
+
+  if (!call.requiresApproval) return {}
+  // 同一轮里反复读文件只确认一次，否则多步读代码会被同类弹窗打断
+  if (state.approvedReadOnly.has(call.name)) return { approved: true }
+
+  const approved = await window.coast.dialog.confirm({
+    title: '是否允许执行该操作？',
+    detail: `${call.name}\n${JSON.stringify(call.args ?? {}, null, 2)}`
+  })
+  if (approved) state.approvedReadOnly.add(call.name)
+  return { approved }
+}
+
+/** 执行一个本地工具并把结果写成 tool-result 请求体 */
+async function executeLocalTool(
+  state: RunState,
+  call: PendingTool
+): Promise<Record<string, unknown>> {
+  handleRunEvent({ type: 'run:status', runId: state.uiRunId, stage: 'working' })
+  handleRunEvent({
+    type: 'run:tool',
+    runId: state.uiRunId,
+    callId: call.callId,
+    name: call.name,
+    args: JSON.stringify(call.args ?? {}),
+    status: 'running'
+  })
+  const startedAt = Date.now()
+
+  let approved: boolean | undefined
+  let output = ''
+  let error = ''
+  try {
+    const decision = await approveTool(state, call)
+    approved = decision.approved
+    error = decision.error ?? ''
+  } catch (approvalError) {
+    // 校验失败（例如 old_string 不唯一）不必打扰用户，直接把原因交回模型重试
+    error = approvalError instanceof Error ? approvalError.message : '参数校验失败'
+  }
+
+  const rejected = approved === false
+  if (rejected) {
+    error = '用户拒绝执行'
+    handleRunEvent({
+      type: 'run:tool',
+      runId: state.uiRunId,
+      callId: call.callId,
+      name: call.name,
+      args: '',
+      status: 'error',
+      error: '你拒绝了这次执行',
+      durationMs: Date.now() - startedAt
+    })
+  } else if (!error) {
+    try {
+      output = await runLocalTool(call.name, call.args)
+      handleRunEvent({
+        type: 'run:tool',
+        runId: state.uiRunId,
+        callId: call.callId,
+        name: call.name,
+        args: '',
+        status: 'success',
+        preview: summarize(output),
+        durationMs: Date.now() - startedAt
+      })
+    } catch (toolError) {
+      error = toolError instanceof Error ? toolError.message : '工具执行失败'
+      handleRunEvent({
+        type: 'run:tool',
+        runId: state.uiRunId,
+        callId: call.callId,
+        name: call.name,
+        args: '',
+        status: 'error',
+        error,
+        durationMs: Date.now() - startedAt
+      })
+    }
+  } else {
+    handleRunEvent({
+      type: 'run:tool',
+      runId: state.uiRunId,
+      callId: call.callId,
+      name: call.name,
+      args: '',
+      status: 'error',
+      error,
+      durationMs: Date.now() - startedAt
+    })
+  }
+
+  const body: Record<string, unknown> = { call_id: call.callId, result: output, error }
+  // 只有真正经过审批的调用才回传 approved，其余保持原协议不变
+  if (approved !== undefined) body.approved = approved
+  return body
+}
+
+function nextPending(state: RunState): PendingTool | null {
+  const next = state.awaiting[0]
+  if (!next) return null
+  state.awaiting = state.awaiting.slice(1)
+  return (
+    state.pending.get(next.callId) ?? {
+      callId: next.callId,
+      name: next.name,
+      args: {},
+      requiresApproval: next.requiresApproval === true
+    }
+  )
+}
+
+/**
+ * 执行阶段：后台运行 + 事件重放驱动。
+ * 每一步结束（awaiting_tool）就本地执行工具、回传结果并重新排队，
+ * 直到运行到达终态，或步数用尽。
+ */
+async function runExecutePhase(
+  state: RunState,
+  sessionId: string,
+  signal: AbortSignal
+): Promise<void> {
+  state.eventSeq = 0
+  const message = '按上面确认的改动方案执行。'
+  const created = await createBackgroundRun(sessionId, {
+    message,
+    use_rag: false,
+    memory: '',
+    mode: 'execute',
+    background: true
+  })
+  state.serverRunId = created.runId
+
+  for (let step = 0; step < MAX_STEPS; step += 1) {
+    // 注意：这里不清空 awaiting —— 同一轮可能下发多个工具调用，
+    // 回传一个之后运行仍是 awaiting_tool，剩下的要接着在本地下执行。
+    const status = await pollOnce(state, signal)
+    if (status !== 'awaiting_tool') return
+
+    const call = nextPending(state)
+    if (!call) return
+    const body = await executeLocalTool(state, call)
+    await submitBackgroundToolResult(state.serverRunId, { ...body, background: true })
+  }
+}
+
+/** 方案阶段：只读，模型提交方案后由调用方过闸门 */
+async function runPlanPhase(
+  state: RunState,
+  sessionId: string,
+  request: AgentRunRequest,
+  signal: AbortSignal
+): Promise<void> {
+  for (let step = 0; step < MAX_STEPS; step += 1) {
+    state.awaiting = []
+    const withToolResult = state.toolResultBody !== null
+    await streamOnce(
+      state,
+      withToolResult ? api.agent.toolResult(state.serverRunId) : api.agent.createRun(sessionId),
+      withToolResult ? state.toolResultBody : request,
+      signal
+    )
+    if (!state.awaiting.length) return
+
+    const call = nextPending(state)
+    if (!call) return
+    state.toolResultBody = await executeLocalTool(state, call)
+    // 服务端会把剩余的 pending 在下一条流开头再推回来，所以这里一次只回传一个
+  }
 }
 
 export async function startAgentChat(input: { text: string }): Promise<void> {
@@ -224,119 +473,52 @@ export async function startAgentChat(input: { text: string }): Promise<void> {
     const request: AgentRunRequest = {
       message: prepared.request.message,
       use_rag: prepared.request.use_rag,
-      memory: prepared.request.memory
+      memory: prepared.request.memory,
+      mode: 'plan'
+    }
+
+    const runState: RunState = {
+      uiRunId: runId,
+      result,
+      buffer: '',
+      batch: undefined,
+      serverRunId: '',
+      eventSeq: 0,
+      pending: new Map(),
+      awaiting: [],
+      plan: '',
+      failure: null,
+      approvedReadOnly: new Set(),
+      toolResultBody: null
     }
 
     // 用户点停止 / 超时时，同步通知服务端取消，避免继续消耗 token
-    let serverRunId = ''
     const timer = setTimeout(() => controller.abort('timeout'), prepared.timeoutMs)
     controller.signal.addEventListener(
       'abort',
       () => {
         clearTimeout(timer)
-        cancelAgentRun(serverRunId)
+        cancelAgentRun(runState.serverRunId)
       },
       { once: true }
     )
 
     try {
-      let path = api.agent.createRun(prepared.session.id)
-      let body: unknown = request
+      // ---------- 阶段一：只读出方案 ----------
+      await runPlanPhase(runState, prepared.session.id, request, controller.signal)
 
-      // 工具参数只在 tool_request 事件里下发一次，这里按 callId 缓存；
-      // 断线恢复时服务端只回 callId/name，届时 args 为空，工具会自行报错而不会死循环。
-      const toolArgs = new Map<string, PendingTool>()
-
-      for (let step = 0; step < MAX_STEPS; step += 1) {
-        const outcome = await streamOnce(
-          path,
-          body,
-          runId,
-          controller,
-          result,
-          (call) => toolArgs.set(call.callId, call),
-          (id) => {
-            serverRunId = id
-          }
-        )
-        if (outcome.status !== 'awaiting_tool' || !outcome.awaiting.length) break
-
-        // 一次回传一个；服务端会把剩余的 pending 在下一条流开头再推回来
-        const next = outcome.awaiting[0]
-        const call = toolArgs.get(next.callId) ?? {
-          callId: next.callId,
-          name: next.name,
-          args: {} as Record<string, unknown>,
-          requiresApproval: next.requiresApproval === true
-        }
-        handleRunEvent({ type: 'run:status', runId, stage: 'working' })
-        // 本地工具由客户端执行：先亮出 running，执行完再补 success / error
-        handleRunEvent({
-          type: 'run:tool',
-          runId,
-          callId: call.callId,
-          name: call.name,
-          args: JSON.stringify(call.args ?? {}),
-          status: 'running'
+      // ---------- 方案闸门：用户确认后才放开写工具 ----------
+      if (runState.plan) {
+        const approved = await window.coast.dialog.confirm({
+          title: '是否按上述改动方案执行？',
+          detail: runState.plan
         })
-        const startedAt = Date.now()
-        let output = ''
-        let error = ''
-        // 敏感工具（读文件 / 执行命令）先弹系统确认框，拒绝则不执行
-        let approved: boolean | undefined
-        if (call.requiresApproval) {
-          approved = await window.coast.dialog.confirm({
-            title: '是否允许执行该操作？',
-            detail: `${call.name}\n${JSON.stringify(call.args ?? {}, null, 2)}`
-          })
-        }
-        if (approved === false) {
-          error = '用户拒绝执行'
-          handleRunEvent({
-            type: 'run:tool',
-            runId,
-            callId: call.callId,
-            name: call.name,
-            args: '',
-            status: 'error',
-            error: '你拒绝了这次执行',
-            durationMs: Date.now() - startedAt
-          })
+        if (approved) {
+          appendText(runState, '\n\n---\n\n已确认方案，开始执行改动。\n\n')
+          await runExecutePhase(runState, prepared.session.id, controller.signal)
         } else {
-          try {
-            output = await runLocalTool(call.name, call.args)
-            handleRunEvent({
-              type: 'run:tool',
-              runId,
-              callId: call.callId,
-              name: call.name,
-              args: '',
-              status: 'success',
-              preview: summarize(output),
-              durationMs: Date.now() - startedAt
-            })
-          } catch (toolError) {
-            error = toolError instanceof Error ? toolError.message : '工具执行失败'
-            handleRunEvent({
-              type: 'run:tool',
-              runId,
-              callId: call.callId,
-              name: call.name,
-              args: '',
-              status: 'error',
-              error,
-              durationMs: Date.now() - startedAt
-            })
-          }
+          appendText(runState, '\n\n---\n\n已暂缓执行，本次没有修改任何文件。\n')
         }
-        if (get().run?.id !== runId) return
-
-        path = api.agent.toolResult(serverRunId)
-        // 只有审批过的调用才回传 approved，其余保持原协议不变
-        body =
-          approved === undefined
-            ? { call_id: call.callId, result: output, error }
-            : { call_id: call.callId, result: output, error, approved }
       }
     } catch (error) {
       if (controller.signal.reason === 'timeout') {

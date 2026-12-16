@@ -35,6 +35,8 @@ class CreateRunRequest(BaseModel):
     max_steps: int | None = Field(default=None, ge=1, le=20)
     # true：只落库排队并立即返回 runId，由后台 worker 推进（长任务不占连接）
     background: bool = False
+    # plan：只读，产出改动方案；execute：用户确认方案后放开写工具
+    mode: str = Field(default="plan", pattern="^(plan|execute)$")
 
 
 class ToolResultRequest(BaseModel):
@@ -43,6 +45,8 @@ class ToolResultRequest(BaseModel):
     error: str = ""
     # 审核结果：敏感工具由客户端弹窗确认，false 表示用户拒绝执行
     approved: bool | None = None
+    # 执行阶段长任务：回传后重新排队，由 worker 继续推进，客户端拉事件
+    background: bool = False
 
 
 def _stream(run_id: str) -> StreamingResponse:
@@ -69,6 +73,7 @@ def _run_view(run: AgentRun, pending: list | None = None) -> dict:
         "status": run.status,
         "step": run.step,
         "maxSteps": run.max_steps,
+        "mode": run.mode,
         "error": run.error,
         "pendingTools": [
             {
@@ -173,6 +178,7 @@ async def create_run(
             memory=body.memory,
             max_steps=body.max_steps,
             background=body.background,
+            mode=body.mode,
         )
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
@@ -181,21 +187,23 @@ async def create_run(
     return _stream(run.id)
 
 
-@router.post("/runs/{run_id}/tool-result")
+@router.post("/runs/{run_id}/tool-result", response_model=None)
 async def submit_tool_result(
     run_id: str,
     body: ToolResultRequest,
     user: CurrentUser = Depends(get_internal_or_user),
-) -> StreamingResponse:
+) -> StreamingResponse | dict:
     run = await runtime.get_run(run_id)
     if run is None or run.username != user.username:
         raise HTTPException(status_code=404, detail="运行不存在")
     try:
         await runtime.submit_tool_result(
-            run_id, body.call_id, body.result, body.error, body.approved
+            run_id, body.call_id, body.result, body.error, body.approved, body.background
         )
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+    if body.background:
+        return {"runId": run_id, "sessionId": run.session_id, "status": "queued"}
     return _stream(run_id)
 
 

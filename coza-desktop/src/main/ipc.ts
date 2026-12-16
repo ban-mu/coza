@@ -3,7 +3,7 @@ import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promises as fs } from 'node:fs'
-import { isAbsolute, extname, join, relative, resolve } from 'node:path'
+import { isAbsolute, extname, dirname, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { IPC } from '@shared/ipc'
 import type {
@@ -30,6 +30,7 @@ import {
   saveSettings
 } from './store'
 import { getGatewayToken, setGatewayToken } from './secrets'
+import { buildUnifiedDiff } from './unifiedDiff'
 
 /** 文件树与目录遍历时跳过的目录（标识符保留，供工作区展示使用） */
 const IGNORED_DIRS = new Set([
@@ -296,7 +297,7 @@ async function runShellCommand(command: string, cwd = ''): Promise<string> {
       windowsHide: true,
       maxBuffer: MAX_SHELL_BUFFER
     }
-  ).catch((error: NodeJS.ErrnoException & { stdout?: string; stderr?: string }) => {
+  ).catch((error: NodeJS.ErrnoException & { stdout?: string; stderr?: string; killed?: boolean }) => {
     const output = `${error.stdout ?? ''}${error.stderr ?? ''}`.trim()
     if (error.killed) throw new Error(`命令执行超时（${SHELL_TIMEOUT_MS / 1000} 秒），已终止`)
     throw new Error(output ? `命令执行失败：${output}` : `命令执行失败：${error.message}`)
@@ -306,6 +307,117 @@ async function runShellCommand(command: string, cwd = ''): Promise<string> {
     .filter(Boolean)
     .join('\n')
   return (output || '（命令已执行，无输出）').slice(0, MAX_SHELL_OUTPUT_CHARS)
+}
+
+/**
+ * 解析写操作的目标文件：必须在工作区内、不能是敏感文件。
+ * 新建文件时目标还不存在，所以校验的是父目录的 realpath。
+ */
+async function resolveWriteTarget(
+  relPath: string
+): Promise<{ full: string; rel: string; exists: boolean }> {
+  const root = getSettings().workspaceRoot
+  if (!root) throw new Error('尚未选择主工作区，请先选择主工作区')
+  const requested = String(relPath ?? '').trim().replace(/^[\\/]+/, '')
+  if (!requested) throw new Error('请提供文件路径')
+  const name = requested.split(/[\\/]/).pop() ?? requested
+  if (SENSITIVE_FILE.some((pattern) => pattern.test(name))) {
+    throw new Error(`出于安全考虑，不允许修改 ${name}`)
+  }
+
+  const realRoot = await fs.realpath(root)
+  const full = resolve(root, requested)
+  const realDir = await fs.realpath(dirname(full)).catch(() => {
+    throw new Error(`目录不存在：${dirname(requested)}`)
+  })
+  const relDir = relative(realRoot, realDir)
+  if (relDir.startsWith('..') || isAbsolute(relDir)) throw new Error('路径越界')
+
+  const stat = await fs.stat(full).catch(() => null)
+  const exists = Boolean(stat?.isFile())
+  if (stat && !stat.isFile()) throw new Error('目标不是文件')
+  // 已存在的文件再走一次 realpath，避免通过软链接写到工作区外
+  if (exists) {
+    const realTarget = await fs.realpath(full)
+    const rel = relative(realRoot, realTarget)
+    if (rel.startsWith('..') || isAbsolute(rel)) throw new Error('路径越界')
+  }
+
+  return { full, rel: relative(realRoot, full).split('\\').join('/'), exists }
+}
+
+export interface WorkspaceWriteRequest {
+  path: string
+  /** replace：精确替换已有文件的一段内容；create：新建文件 */
+  mode: 'replace' | 'create'
+  oldString?: string
+  newString: string
+}
+
+export interface WorkspaceWritePreview {
+  path: string
+  diff: string
+  additions: number
+  deletions: number
+  created: boolean
+}
+
+/**
+ * 计算写操作的最终内容并生成 diff，**不落盘**。
+ * 审批弹窗拿它来展示将要发生的变化，用户点「允许」之后才由 applyWorkspaceWrite 真正写入。
+ */
+async function previewWorkspaceWrite(
+  request: WorkspaceWriteRequest
+): Promise<WorkspaceWritePreview & { after: string }> {
+  const target = await resolveWriteTarget(request.path)
+  const newString = String(request.newString ?? '')
+
+  if (request.mode === 'create') {
+    if (target.exists) throw new Error(`文件已存在，请改用替换方式修改：${target.rel}`)
+    const diff = buildUnifiedDiff(target.rel, '', newString)
+    return { path: target.rel, diff: diff.text, additions: diff.additions, deletions: diff.deletions, created: true, after: newString }
+  }
+
+  if (!target.exists) throw new Error(`文件不存在：${target.rel}`)
+  const stat = await fs.stat(target.full)
+  if (stat.size > MAX_WORKSPACE_FILE_BYTES) {
+    throw new Error(`文件超过 ${MAX_WORKSPACE_FILE_BYTES / 1024} KB，不适合整段替换`)
+  }
+  const oldString = String(request.oldString ?? '')
+  if (!oldString) throw new Error('old_string 不能为空')
+
+  const before = await fs.readFile(target.full, 'utf-8')
+  if (before.includes('\u0000')) throw new Error('二进制文件不允许修改')
+
+  // 唯一命中校验：0 次说明模型记错了原文，多次说明上下文不够，两种都必须让它重来
+  const hits = before.split(oldString).length - 1
+  if (hits === 0) throw new Error('文件里找不到 old_string，请先读取文件并按原文逐字复制')
+  if (hits > 1) throw new Error(`old_string 在文件中出现 ${hits} 次，请扩大上下文使其唯一`)
+
+  const after = before.split(oldString).join(newString)
+  const diff = buildUnifiedDiff(target.rel, before, after)
+  return {
+    path: target.rel,
+    diff: diff.text,
+    additions: diff.additions,
+    deletions: diff.deletions,
+    created: false,
+    after
+  }
+}
+
+/** 真正写入磁盘；写入前按同一套规则重新校验，避免校验与写入之间文件被改动。 */
+async function applyWorkspaceWrite(request: WorkspaceWriteRequest): Promise<WorkspaceWritePreview> {
+  const preview = await previewWorkspaceWrite(request)
+  const target = await resolveWriteTarget(request.path)
+  await fs.writeFile(target.full, preview.after, 'utf-8')
+  return {
+    path: preview.path,
+    diff: preview.diff,
+    additions: preview.additions,
+    deletions: preview.deletions,
+    created: preview.created
+  }
 }
 
 /** 校验并读取本轮引用。重试时跳过已经移除或变更的文件。 */
@@ -428,6 +540,17 @@ export function registerIpc(): void {
   )
   ipcMain.handle(IPC.workspaceShell, (_event, command: string, cwd?: string) =>
     runShellCommand(command, cwd ?? '')
+  )
+
+  /* ===== 模型改代码：先出 diff 给用户确认，再落盘 ===== */
+  ipcMain.handle(
+    IPC.workspaceWritePreview,
+    (_event, request: WorkspaceWriteRequest): Promise<WorkspaceWritePreview> =>
+      previewWorkspaceWrite(request).then(({ after: _after, ...preview }) => preview)
+  )
+  ipcMain.handle(
+    IPC.workspaceWriteApply,
+    (_event, request: WorkspaceWriteRequest) => applyWorkspaceWrite(request)
   )
 
   /* ===== 敏感操作的人工审批 ===== */

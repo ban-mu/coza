@@ -6,7 +6,9 @@ import type {
   SendPayload,
   Session,
   SessionMeta,
-  WorkspaceFileContent
+  WorkspaceFileContent,
+  WorkspaceWritePreview,
+  WorkspaceWriteRequest
 } from './types'
 
 /**
@@ -84,6 +86,10 @@ export interface CoastApi {
     search(query: string, relPath?: string, maxResults?: number): Promise<string>
     /** 在 PowerShell 中执行一条命令，cwd 限定在工作区内，供模型工具 run_shell_command 使用 */
     shell(command: string, cwd?: string): Promise<string>
+    /** 计算写操作将产生的 diff（不落盘），供审批弹窗展示 */
+    previewWrite(request: WorkspaceWriteRequest): Promise<WorkspaceWritePreview>
+    /** 校验通过后真正写入/新建文件，返回同一份 diff */
+    applyWrite(request: WorkspaceWriteRequest): Promise<WorkspaceWritePreview>
   }
 
   /**

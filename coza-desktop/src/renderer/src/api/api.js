@@ -23,7 +23,13 @@ export const api = {
     /** @param {string} runId */
     cancel: (runId) => '/api/agent/runs/' + encodeURIComponent(runId) + '/cancel',
     /** @param {string} runId */
-    run: (runId) => '/api/agent/runs/' + encodeURIComponent(runId)
+    run: (runId) => '/api/agent/runs/' + encodeURIComponent(runId),
+    /** @param {string} runId 后台运行的事件重放，按 seq 游标补齐 */
+    runEvents: (runId, after = 0) =>
+      '/api/agent/runs/' +
+      encodeURIComponent(runId) +
+      '/events?after=' +
+      encodeURIComponent(String(after))
   },
   rag: {
     documents: '/api/rag/documents',

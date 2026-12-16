@@ -98,6 +98,12 @@ router.post('/runs/:id/tool-result', requireAuth, json, (req, res) =>
 router.get('/runs/:id', requireAuth, (req, res) =>
   forward(req, res, `/api/agent/runs/${encodeURIComponent(req.params.id)}`)
 )
+/** 后台运行的事件重放：客户端按 seq 游标轮询，长任务不依赖常驻连接 */
+router.get('/runs/:id/events', requireAuth, (req, res) => {
+  const index = req.originalUrl.indexOf('?')
+  const query = index >= 0 ? req.originalUrl.slice(index) : ''
+  forward(req, res, `/api/agent/runs/${encodeURIComponent(req.params.id)}/events${query}`)
+})
 router.post('/runs/:id/resume', requireAuth, (req, res) =>
   forward(req, res, `/api/agent/runs/${encodeURIComponent(req.params.id)}/resume`, { method: 'POST' })
 )

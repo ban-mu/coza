@@ -172,6 +172,23 @@ export interface WorkspaceInfo {
   name: string
 }
 
+/** 模型写盘请求：replace 精确替换一段内容，create 新建文件 */
+export interface WorkspaceWriteRequest {
+  path: string
+  mode: 'replace' | 'create'
+  oldString?: string
+  newString: string
+}
+
+/** 写盘预览结果：diff 供审批弹窗渲染，写入成功后返回同一份 */
+export interface WorkspaceWritePreview {
+  path: string
+  diff: string
+  additions: number
+  deletions: number
+  created: boolean
+}
+
 export interface FileNode {
   name: string
   path: string
@@ -194,17 +211,21 @@ export interface AgentRunRequest {
   message: string
   use_rag: boolean
   memory: string
+  /** plan：只读产出改动方案；execute：用户确认方案后放开写工具 */
+  mode?: 'plan' | 'execute'
+  /** 执行阶段走后台运行 + 事件重放，避免长任务挂死在一条连接上 */
+  background?: boolean
 }
 /**
  * Agent 运行事件。
  *
  * 与服务端 agent_runtime.run_events 的 yield 一一对应：
  *   run:start / status / delta / tool_call / tool_result / tool_request /
- *   approval_request / awaiting_tool / metrics / done / error
+ *   approval_request / awaiting_tool / plan_ready / metrics / done / error
  *
  * 与 assistant 链路的关键差异：收到 tool_request + awaiting_tool 后流就结束了，
  * 客户端执行完本地工具要用 POST tool-result 换一条新流继续。
- * 其中 requiresApproval 的工具（读文件 / 执行命令）必须由用户确认后才执行。
+ * 其中 requiresApproval 的工具（读文件 / 执行命令 / 改代码）必须由用户确认后才执行。
  */
 export type AgentRunEvent =
   | { type: 'run:start'; runId: string; sessionId: string }
@@ -212,6 +233,12 @@ export type AgentRunEvent =
   | { type: 'delta'; text: string }
   | { type: 'tool_call'; callId: string; name: string; args: unknown; source: 'server' }
   | { type: 'tool_result'; callId: string; name: string; preview: string; source: 'server' }
+  | {
+      /** 方案阶段结束：模型提交了改动方案，等用户确认后再进入执行阶段 */
+      type: 'plan_ready'
+      runId: string
+      plan: string
+    }
   | {
       type: 'tool_request'
       runId: string

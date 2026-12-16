@@ -1,7 +1,7 @@
-import type { AgentRunEvent } from '@shared/types'
+import type { AgentRunEvent, AgentRunRequest } from '@shared/types'
 import { GATEWAY_PREFIX } from '@shared/gateway'
 import { api } from '@/api/api.js'
-import { gatewayAuthorization, invalidateGatewayToken, post } from '@/api/request.js'
+import { gatewayAuthorization, get, invalidateGatewayToken, post } from '@/api/request.js'
 import { readFrames } from './assistantStream'
 
 /**
@@ -104,4 +104,75 @@ export async function ensureAgentSession(sessionId: string, title: string): Prom
 export function cancelAgentRun(runId: string): void {
   if (!runId) return
   void post(api.agent.cancel(runId), {}, { fallback: '取消任务失败' }).catch(() => {})
+}
+
+/**
+ * 在后台发起一次运行：服务端只落库排队并立刻返回 runId，
+ * 之后由 worker 推进，客户端用 pollRunEvents 拉进度。
+ * 执行阶段改多个文件时用这条路径，避免一条连接挂到超时。
+ */
+export async function createBackgroundRun(
+  sessionId: string,
+  body: AgentRunRequest
+): Promise<{ runId: string }> {
+  return post<{ runId: string }>(api.agent.createRun(sessionId), body, {
+    fallback: '发起任务失败'
+  })
+}
+
+/** 回传本地工具结果并让运行重新排队（后台模式，不返回事件流） */
+export async function submitBackgroundToolResult(
+  runId: string,
+  body: Record<string, unknown>
+): Promise<void> {
+  await post(api.agent.toolResult(runId), body, { fallback: '回传工具结果失败' })
+}
+
+function delay(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(new AgentRequestError('已取消'))
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+/**
+ * 按 seq 游标拉取后台运行的事件，直到运行到达终态。
+ * @returns 终态 status（completed / failed / cancelled）或 awaiting_tool
+ */
+export async function pollRunEvents(
+  runId: string,
+  after: number,
+  signal: AbortSignal,
+  onEvent: (event: AgentRunEvent) => void,
+  onSeq: (seq: number) => void,
+  interval = 500
+): Promise<string> {
+  let cursor = after
+  for (;;) {
+    if (signal.aborted) throw new AgentRequestError('已取消')
+    const data = await get<{
+      status: string
+      events: Array<{ seq: number; payload: AgentRunEvent }>
+      nextAfter: number
+    }>(api.agent.runEvents(runId, cursor), { fallback: '读取任务进度失败' })
+
+    for (const item of data.events ?? []) {
+      onEvent(item.payload)
+      if (item.seq > cursor) cursor = item.seq
+    }
+    onSeq(cursor)
+
+    const { status } = data
+    if (status === 'awaiting_tool' || status === 'completed' || status === 'failed' || status === 'cancelled') {
+      return status
+    }
+    await delay(interval, signal)
+  }
 }

@@ -34,9 +34,11 @@ export const IPC = {
   workspaceList: 'workspace:list',          // 递归列目录，供模型 list_workspace_dir 工具
   workspaceSearch: 'workspace:search',      // 关键词搜索内容，供模型 search_workspace 工具
   workspaceShell: 'workspace:shell',        // 在 PowerShell 执行命令，供模型 run_shell_command 工具
+  workspaceWritePreview: 'workspace:write:preview', // 计算改动的 diff，不落盘（审批用）
+  workspaceWriteApply: 'workspace:write:apply',     // 校验通过后真正写入文件
 
   /* ===== 敏感操作的人工审批 ===== */
-  dialogConfirm: 'dialog:confirm',          // 系统确认弹窗（读文件 / 执行命令前）
+  dialogConfirm: 'dialog:confirm',          // 系统确认弹窗（读文件 / 执行命令 / 改代码前）
 
   /* ===== 会话 ===== */
   sessionsList: 'sessions:list',            // 会话列表（侧栏用）
