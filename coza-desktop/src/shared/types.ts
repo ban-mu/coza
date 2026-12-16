@@ -215,6 +215,10 @@ export interface AgentRunRequest {
   mode?: 'plan' | 'execute'
   /** 执行阶段走后台运行 + 事件重放，避免长任务挂死在一条连接上 */
   background?: boolean
+  /** 客户端提问 ID：同一条提问重发时服务端复用原运行，不重复执行 */
+  client_message_id?: string
+  /** 两阶段改造：执行运行指回它对应的方案运行 */
+  parent_run_id?: string
 }
 /**
  * Agent 运行事件。

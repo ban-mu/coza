@@ -15,6 +15,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langchain_core.tools import StructuredTool
 from langchain_openai import ChatOpenAI
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
 
 from . import rag
 from .agent import SYSTEM_PROMPT, TOOLS, _run_tool
@@ -265,9 +266,22 @@ async def delete_session(session_id: str, username: str) -> bool:
         return True
 
 
-async def append_message(session_id: str, message: Any) -> None:
+async def append_message(
+    session_id: str, message: Any, client_message_id: str | None = None
+) -> None:
+    """追加一条消息。client_message_id 只写在用户提问上，供重发幂等判断。"""
     data = serialize_message(message)
     async with SessionLocal() as db:
+        if client_message_id:
+            existing = await db.scalar(
+                select(AgentMessage.id).where(
+                    AgentMessage.session_id == session_id,
+                    AgentMessage.client_message_id == client_message_id,
+                )
+            )
+            # 同一条提问只落一条：assistant 链路可能已经写过这条提问
+            if existing is not None:
+                return
         seq = await db.scalar(
             select(func.max(AgentMessage.seq)).where(AgentMessage.session_id == session_id)
         )
@@ -278,13 +292,18 @@ async def append_message(session_id: str, message: Any) -> None:
                 kind=data["kind"],
                 content=data.get("content") or "",
                 payload=json.dumps(data, ensure_ascii=False),
+                client_message_id=client_message_id,
                 created_at=now(),
             )
         )
         session = await db.get(AgentSession, session_id)
         if session is not None:
             session.updated_at = now()
-        await db.commit()
+        try:
+            await db.commit()
+        except IntegrityError:
+            # 并发重投时由唯一索引兜底，已有记录即视为成功
+            await db.rollback()
 
 
 async def get_run(run_id: str) -> AgentRun | None:
@@ -324,10 +343,27 @@ async def start_run(
     max_steps: int | None = None,
     background: bool = False,
     mode: str = PLAN_MODE,
-) -> AgentRun:
+    client_message_id: str | None = None,
+    parent_run_id: str | None = None,
+) -> tuple[AgentRun, bool]:
+    """创建一次运行，返回 (运行, 是否为复用)。
+
+    带 client_message_id 时先按唯一键查：命中说明是同一条提问重发，
+    直接返回原运行而不重跑（Agent 有写盘等副作用，不能重算）。
+    """
     if mode not in RUN_MODES:
         raise ValueError(f"不支持的运行模式：{mode}")
     async with SessionLocal() as db:
+        if client_message_id:
+            existing = await db.scalar(
+                select(AgentRun).where(
+                    AgentRun.session_id == session.id,
+                    AgentRun.client_message_id == client_message_id,
+                )
+            )
+            if existing is not None:
+                return existing, True
+
         active = await db.execute(
             select(AgentRun).where(
                 AgentRun.session_id == session.id,
@@ -340,6 +376,8 @@ async def start_run(
     run = AgentRun(
         id=new_id(),
         session_id=session.id,
+        client_message_id=client_message_id,
+        parent_run_id=parent_run_id,
         username=username,
         # 后台运行只落库排队，由 worker 抢占推进，不依赖发起请求的那条连接
         status="queued" if background else "running",
@@ -358,9 +396,26 @@ async def start_run(
             if stored.title == "新会话":
                 stored.title = message.strip().replace("\n", " ")[:24] or stored.title
             stored.updated_at = now()
-        await db.commit()
-    await append_message(session.id, HumanMessage(content=message))
-    return run
+        try:
+            await db.commit()
+        except IntegrityError:
+            # 并发重投时由唯一索引兜底：改回读已存在的那条运行
+            await db.rollback()
+            if not client_message_id:
+                raise
+            duplicated = await db.scalar(
+                select(AgentRun).where(
+                    AgentRun.session_id == session.id,
+                    AgentRun.client_message_id == client_message_id,
+                )
+            )
+            if duplicated is None:
+                raise
+            return duplicated, True
+    await append_message(
+        session.id, HumanMessage(content=message), client_message_id=client_message_id
+    )
+    return run, False
 
 
 async def cancel_run(run_id: str, username: str) -> AgentRun | None:

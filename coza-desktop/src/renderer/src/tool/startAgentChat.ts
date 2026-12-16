@@ -11,6 +11,7 @@ import { useAppStore } from '@/store/appStore'
 import {
   AgentRequestError,
   RUN_ERRORS,
+  type ReusedRun,
   cancelAgentRun,
   createBackgroundRun,
   ensureAgentSession,
@@ -75,6 +76,8 @@ interface RunState {
   approvedReadOnly: Set<string>
   /** 方案阶段把上一步的工具结果作为下一条流的请求体 */
   toolResultBody: Record<string, unknown> | null
+  /** 客户端提问 ID：同一条提问重发时服务端复用原运行，不重复执行 */
+  clientMessageId: string
 }
 
 /** 工具结果压成单行并截断，只用于界面展示，不影响回传给模型的内容 */
@@ -184,13 +187,15 @@ async function streamOnce(
   path: string,
   body: unknown,
   signal: AbortSignal
-): Promise<void> {
+): Promise<ReusedRun | null> {
+  let reused: ReusedRun | null = null
   try {
-    await streamAgent(path, body, signal, (event) => handleEvent(state, event))
+    reused = await streamAgent(path, body, signal, (event) => handleEvent(state, event))
   } finally {
     flush(state)
   }
   if (state.failure !== null) throw state.failure
+  return reused
 }
 
 /**
@@ -362,15 +367,22 @@ async function runExecutePhase(
   signal: AbortSignal
 ): Promise<void> {
   state.eventSeq = 0
+  const parentRunId = state.serverRunId
   const message = '按上面确认的改动方案执行。'
   const created = await createBackgroundRun(sessionId, {
     message,
     use_rag: false,
     memory: '',
     mode: 'execute',
-    background: true
+    background: true,
+    // 派生键：同一条提问的执行阶段与方案阶段是两个运行，但都能追溯回同一条提问
+    client_message_id: `${state.clientMessageId}:execute`,
+    parent_run_id: parentRunId || undefined
   })
   state.serverRunId = created.runId
+  if (created.reused) {
+    appendText(state, '\n\n（该方案已执行过，复用上次结果，没有重复改动文件。）\n')
+  }
 
   for (let step = 0; step < MAX_STEPS; step += 1) {
     // 注意：这里不清空 awaiting —— 同一轮可能下发多个工具调用，
@@ -395,12 +407,19 @@ async function runPlanPhase(
   for (let step = 0; step < MAX_STEPS; step += 1) {
     state.awaiting = []
     const withToolResult = state.toolResultBody !== null
-    await streamOnce(
+    const reused = await streamOnce(
       state,
       withToolResult ? api.agent.toolResult(state.serverRunId) : api.agent.createRun(sessionId),
       withToolResult ? state.toolResultBody : request,
       signal
     )
+    if (reused) {
+      // 同一条提问已经执行过：服务端复用了原运行，这里按游标把事件从头重放接上进度
+      state.serverRunId = reused.runId
+      state.eventSeq = 0
+      const status = await pollOnce(state, signal)
+      if (status !== 'awaiting_tool') return
+    }
     if (!state.awaiting.length) return
 
     const call = nextPending(state)
@@ -474,7 +493,9 @@ export async function startAgentChat(input: { text: string }): Promise<void> {
       message: prepared.request.message,
       use_rag: prepared.request.use_rag,
       memory: prepared.request.memory,
-      mode: 'plan'
+      mode: 'plan',
+      // 复用提问 ID：重试同一条提问时服务端直接复用原运行，不重复执行
+      client_message_id: prepared.request.client_message_id
     }
 
     const runState: RunState = {
@@ -489,7 +510,8 @@ export async function startAgentChat(input: { text: string }): Promise<void> {
       plan: '',
       failure: null,
       approvedReadOnly: new Set(),
-      toolResultBody: null
+      toolResultBody: null,
+      clientMessageId: prepared.request.client_message_id
     }
 
     // 用户点停止 / 超时时，同步通知服务端取消，避免继续消耗 token

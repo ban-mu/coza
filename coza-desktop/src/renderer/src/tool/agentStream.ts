@@ -26,18 +26,27 @@ export const RUN_ERRORS: Record<string, string> = {
   cancelled: '本轮已取消。'
 }
 
+/** 服务端判定为重复提问、复用原运行时的返回体 */
+export interface ReusedRun {
+  runId: string
+  status: string
+  mode?: string
+  pendingTools?: unknown[]
+}
+
 /**
  * 订阅一个 Agent 流的生命周期。
  *
  * @param path  createRun 或 toolResult 对应的接口路径
  * @param body  请求体（创建运行时是问题，回传工具时是工具结果）
+ * @returns 命中幂等（同一条提问已执行过）时返回原运行信息，调用方改为按游标重放事件
  */
 export async function streamAgent(
   path: string,
   body: unknown,
   signal: AbortSignal,
   onEvent: (event: AgentRunEvent) => void
-): Promise<void> {
+): Promise<ReusedRun | null> {
   const authorization = gatewayAuthorization()
   let response: Response
   try {
@@ -60,6 +69,8 @@ export async function streamAgent(
     !response.body ||
     !response.headers.get('content-type')?.startsWith('text/event-stream')
   ) {
+    const reused = response.ok ? await readReusedRun(response) : null
+    if (reused) return reused
     void response.body?.cancel().catch(() => {})
     if (response.status === 401) invalidateGatewayToken(authorization)
     const message =
@@ -85,6 +96,29 @@ export async function streamAgent(
       throw new AgentRequestError('收到格式异常的对话数据，请重试。')
     }
     onEvent(event)
+  }
+  return null
+}
+
+/** 读取「复用已有运行」的 JSON 返回体；不是这种响应就返回 null */
+async function readReusedRun(response: Response): Promise<ReusedRun | null> {
+  try {
+    const data = (await response.json()) as {
+      reused?: boolean
+      runId?: string
+      status?: string
+      mode?: string
+      pendingTools?: unknown[]
+    }
+    if (data?.reused !== true || typeof data.runId !== 'string') return null
+    return {
+      runId: data.runId,
+      status: String(data.status ?? ''),
+      mode: typeof data.mode === 'string' ? data.mode : undefined,
+      pendingTools: Array.isArray(data.pendingTools) ? data.pendingTools : []
+    }
+  } catch {
+    return null
   }
 }
 
@@ -114,10 +148,12 @@ export function cancelAgentRun(runId: string): void {
 export async function createBackgroundRun(
   sessionId: string,
   body: AgentRunRequest
-): Promise<{ runId: string }> {
-  return post<{ runId: string }>(api.agent.createRun(sessionId), body, {
-    fallback: '发起任务失败'
-  })
+): Promise<{ runId: string; status?: string; reused?: boolean }> {
+  return post<{ runId: string; status?: string; reused?: boolean }>(
+    api.agent.createRun(sessionId),
+    body,
+    { fallback: '发起任务失败' }
+  )
 }
 
 /** 回传本地工具结果并让运行重新排队（后台模式，不返回事件流） */

@@ -37,6 +37,10 @@ class CreateRunRequest(BaseModel):
     background: bool = False
     # plan：只读，产出改动方案；execute：用户确认方案后放开写工具
     mode: str = Field(default="plan", pattern="^(plan|execute)$")
+    # 客户端生成的提问 ID：同一条提问重发时命中即复用原运行，不重复执行
+    client_message_id: str | None = Field(default=None, max_length=64)
+    # 两阶段改造：执行运行指回它对应的方案运行
+    parent_run_id: str | None = Field(default=None, max_length=32)
 
 
 class ToolResultRequest(BaseModel):
@@ -170,7 +174,7 @@ async def create_run(
     if session is None:
         raise HTTPException(status_code=404, detail="会话不存在")
     try:
-        run = await runtime.start_run(
+        run, reused = await runtime.start_run(
             session,
             user.username,
             body.message,
@@ -179,9 +183,26 @@ async def create_run(
             max_steps=body.max_steps,
             background=body.background,
             mode=body.mode,
+            client_message_id=body.client_message_id,
+            parent_run_id=body.parent_run_id,
         )
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+    if reused:
+        # 同一条提问重发：复用原运行。SSE 驱动的运行可能已随连接中断，
+        # 这里重新排队交给 worker，客户端按游标重放事件即可接上。
+        if run.status == "running":
+            await runtime._update_run(run.id, status="queued")
+            run = await runtime.get_run(run.id) or run
+        pending = await runtime.pending_client_calls(run.id)
+        return {
+            "runId": run.id,
+            "sessionId": run.session_id,
+            "status": run.status,
+            "mode": run.mode,
+            "reused": True,
+            "pendingTools": _run_view(run, pending)["pendingTools"],
+        }
     if body.background:
         return {"runId": run.id, "sessionId": run.session_id, "status": run.status}
     return _stream(run.id)

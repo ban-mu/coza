@@ -77,10 +77,17 @@ class AgentMessage(Base):
 
 class AgentRun(Base):
     __tablename__ = "agent_runs"
-    __table_args__ = (Index("ix_agent_runs_session_status", "session_id", "status"),)
+    __table_args__ = (
+        Index("ix_agent_runs_session_status", "session_id", "status"),
+        UniqueConstraint("session_id", "client_message_id", name="uq_agent_runs_client"),
+    )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     session_id: Mapped[str] = mapped_column(String(64))
+    # 客户端生成的请求键：同一条提问重发时命中即复用原运行，不再重复执行
+    client_message_id: Mapped[str | None] = mapped_column(String(64), default=None)
+    # 两阶段改造：执行运行指回它对应的方案运行
+    parent_run_id: Mapped[str | None] = mapped_column(String(32), default=None)
     username: Mapped[str] = mapped_column(String(128), index=True)
     # running / awaiting_tool / completed / failed / cancelled
     status: Mapped[str] = mapped_column(String(24), default="running")
@@ -146,6 +153,20 @@ def _migrate(sync_conn) -> None:
         if "mode" not in columns:
             sync_conn.execute(
                 text("ALTER TABLE agent_runs ADD COLUMN mode VARCHAR(16) NOT NULL DEFAULT 'plan'")
+            )
+        if "client_message_id" not in columns:
+            sync_conn.execute(
+                text("ALTER TABLE agent_runs ADD COLUMN client_message_id VARCHAR(64)")
+            )
+        if "parent_run_id" not in columns:
+            sync_conn.execute(text("ALTER TABLE agent_runs ADD COLUMN parent_run_id VARCHAR(32)"))
+        indexes = {index["name"] for index in inspector.get_indexes("agent_runs")}
+        if "uq_agent_runs_client" not in indexes:
+            sync_conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX uq_agent_runs_client "
+                    "ON agent_runs (session_id, client_message_id)"
+                )
             )
     if "agent_tool_calls" in tables:
         columns = {column["name"] for column in inspector.get_columns("agent_tool_calls")}
