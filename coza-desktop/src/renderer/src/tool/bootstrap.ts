@@ -3,7 +3,7 @@ import { api } from '@/api/api.js'
 import { RequestError, get, setRequestToken } from '@/api/request.js'
 
 export async function restoreSession(): Promise<AuthSession | null> {
-  const token = await window.coast.auth.getToken()
+  const token = await window.coza.auth.getToken()
   if (!token) return null
   setRequestToken(token)
   try {

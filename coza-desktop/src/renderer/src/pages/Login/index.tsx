@@ -37,18 +37,18 @@ export function LoginPage() {
     <div className={styles.shell}>
       <TitleBar simplified />
       <main className={styles.page}>
-        <section className={styles.card} aria-label="Coast 登录">
+        <section className={styles.card} aria-label="Coza 登录">
           <div className={styles.brand}>
             <span className={styles.logo}>C</span>
             <div>
-              <h1 className={styles.title}>Coast Desktop</h1>
+              <h1 className={styles.title}>Coza Desktop</h1>
               <p className={styles.subtitle}>企业智能体工作台</p>
             </div>
           </div>
 
           <div className={styles.welcome}>
             <h2>登录企业账号</h2>
-            <p>登录后通过 Coast 企业网关使用智能体服务</p>
+            <p>登录后通过 Coza 企业网关使用智能体服务</p>
           </div>
 
           {loginError && (
@@ -96,7 +96,7 @@ export function LoginPage() {
 
           <p className={styles.sessionHint}>登录会话有效期为 24 小时，过期后请重新登录。</p>
         </section>
-        <div className={styles.footer}>Coast 企业统一接入 · 安全会话</div>
+        <div className={styles.footer}>Coza 企业统一接入 · 安全会话</div>
       </main>
     </div>
   )

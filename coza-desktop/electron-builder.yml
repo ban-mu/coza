@@ -1,8 +1,8 @@
 # electron-builder 打包配置（npm run dist 时使用）
 # 文档：https://www.electron.build/configuration/configuration
 
-appId: com.coast.desktop          # 应用唯一标识（影响注册表、卸载项）
-productName: Coast Desktop        # 安装后显示的应用名（窗口标题、开始菜单项）
+appId: com.coza.desktop          # 应用唯一标识（影响注册表、卸载项）
+productName: Coza Desktop        # 安装后显示的应用名（窗口标题、开始菜单项）
 
 directories:
   output: release                 # 打包产物输出目录
@@ -27,4 +27,4 @@ nsis:
   allowToChangeInstallationDirectory: true  # 允许用户改安装目录
   perMachine: false               # 仅当前用户安装（不需要管理员权限）
   createDesktopShortcut: true     # 创建桌面快捷方式
-  shortcutName: Coast Desktop
+  shortcutName: Coza Desktop

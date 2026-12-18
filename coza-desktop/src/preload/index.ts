@@ -3,7 +3,7 @@
  *
  * 位置：渲染进程加载页面前执行，是唯一能同时访问 DOM 和 Node API 的地方。
  * 作用：把主进程的能力经过白名单包装后，通过 contextBridge 暴露给渲染进程，
- *      渲染进程只能调用 `window.coast.*`，不能直接 require('fs') 等。
+ *      渲染进程只能调用 `window.coza.*`，不能直接 require('fs') 等。
  *
  * 安全设计：
  *   - contextIsolation: true → 渲染进程的 JS 拿不到 preload 的作用域。
@@ -12,13 +12,13 @@
  */
 import { contextBridge, ipcRenderer } from 'electron'
 import { IPC } from '@shared/ipc'
-import type { CoastApi } from '@shared/api'
+import type { CozaApi } from '@shared/api'
 
 /**
- * 暴露给渲染进程的 API 对象（window.coast）。
+ * 暴露给渲染进程的 API 对象（window.coza）。
  * 每个方法最终都走 ipcRenderer.invoke（请求-响应）。
  */
-const api: CoastApi = {
+const api: CozaApi = {
   /* ===== 窗口控制 ===== */
   window: {
     minimize: () => ipcRenderer.invoke(IPC.windowMinimize),
@@ -83,5 +83,5 @@ const api: CoastApi = {
   }
 }
 
-/** 把 api 挂到 window.coast，渲染进程即可通过 window.coast.xxx 调用 */
-contextBridge.exposeInMainWorld('coast', api)
+/** 把 api 挂到 window.coza，渲染进程即可通过 window.coza.xxx 调用 */
+contextBridge.exposeInMainWorld('coza', api)

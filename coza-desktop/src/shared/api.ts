@@ -18,7 +18,7 @@ export interface AppInfo {
   version: string          // 应用版本号（来自 package.json）
   electron: string         // Electron 版本
   node: string             // 内置 Node 版本
-  userData: string         // 用户数据目录（%AppData%\coast-desktop）
+  userData: string         // 用户数据目录（%AppData%\coza-desktop）
 }
 
 /**
@@ -29,9 +29,8 @@ export interface RecentWorkspaceInfo {
   name: string      // 目录名（用于显示）
   openedAt: number  // 最后打开时间戳
 }
-
 /**
- * `window.coast` 的完整接口契约。
+ * `window.coza` 的完整接口契约。
  *
  * 这是渲染进程（React）访问系统能力的**唯一入口**，
  * 由 preload 脚本通过 contextBridge 暴露。
@@ -41,7 +40,7 @@ export interface RecentWorkspaceInfo {
  *   - 所有方法返回 Promise（IPC invoke 天然异步）。
  *   - 按功能域分组命名，和 shared/ipc.ts 的通道常量一一对应。
  */
-export interface CoastApi {
+export interface CozaApi {
   /** 窗口控制（对应无边框窗口的最小化/最大化/关闭按钮） */
   window: {
     minimize(): Promise<void>

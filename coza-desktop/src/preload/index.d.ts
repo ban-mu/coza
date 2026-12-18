@@ -1,8 +1,8 @@
-import type { CoastApi } from '@shared/api'
+import type { CozaApi } from '@shared/api'
 
 declare global {
   interface Window {
-    coast: CoastApi
+    coza: CozaApi
   }
 }
 

@@ -54,7 +54,7 @@ export function Composer({ variant = 'chat' }: { variant?: 'hero' | 'chat' }) {
         className={styles.input}
         value={text}
         rows={variant === 'hero' ? 2 : 1}
-        aria-label="发送给 Coast 助手的消息"
+        aria-label="发送给 Coza 助手的消息"
         placeholder="输入问题，Enter 发送，Shift+Enter 换行"
         onChange={(event) => useAppStore.setState({ draft: event.target.value })}
         onKeyDown={(event) => {

@@ -236,8 +236,8 @@ async function approveTool(
   if (WRITE_TOOLS.has(call.name)) {
     const request = toWriteRequest(call.name, call.args)
     if (!request) return { error: `不支持的工具：${call.name}` }
-    const preview = await window.coast.workspace.previewWrite(request)
-    const approved = await window.coast.dialog.confirm({
+    const preview = await window.coza.workspace.previewWrite(request)
+    const approved = await window.coza.dialog.confirm({
       title: preview.created ? `是否允许新建 ${preview.path}？` : `是否允许修改 ${preview.path}？`,
       detail: `改动统计：+${preview.additions} -${preview.deletions}\n\n${preview.diff}`
     })
@@ -248,7 +248,7 @@ async function approveTool(
   // 同一轮里反复读文件只确认一次，否则多步读代码会被同类弹窗打断
   if (state.approvedReadOnly.has(call.name)) return { approved: true }
 
-  const approved = await window.coast.dialog.confirm({
+  const approved = await window.coza.dialog.confirm({
     title: '是否允许执行该操作？',
     detail: `${call.name}\n${JSON.stringify(call.args ?? {}, null, 2)}`
   })
@@ -465,14 +465,14 @@ export async function startAgentChat(input: { text: string }): Promise<void> {
 
   try {
     if (!session) {
-      session = await window.coast.sessions.create()
+      session = await window.coza.sessions.create()
       if (get().run?.id !== runId) return
       if (sessionRevision === get().sessionRevision) set({ activeSession: session })
       set({ run: { ...get().run!, sessionId: session.id } })
     }
 
     const payload: SendPayload = { text, sessionId: session.id, files: attachments }
-    const prepared = await window.coast.chat.prepare(payload)
+    const prepared = await window.coza.chat.prepare(payload)
     if (get().run?.id !== runId) return
     if (get().attachments === attachments) set({ attachments: [] })
 
@@ -531,7 +531,7 @@ export async function startAgentChat(input: { text: string }): Promise<void> {
 
       // ---------- 方案闸门：用户确认后才放开写工具 ----------
       if (runState.plan) {
-        const approved = await window.coast.dialog.confirm({
+        const approved = await window.coza.dialog.confirm({
           title: '是否按上述改动方案执行？',
           detail: runState.plan
         })
@@ -559,7 +559,7 @@ export async function startAgentChat(input: { text: string }): Promise<void> {
     let completed: Session | null
     let persistenceError: string | undefined
     try {
-      completed = await window.coast.chat.complete(result)
+      completed = await window.coza.chat.complete(result)
     } catch {
       const reply: ChatMessage = {
         id: crypto.randomUUID(),

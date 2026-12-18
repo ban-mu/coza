@@ -8,7 +8,7 @@ export async function login(credentials: { username: string; password: string })
     fallback: '登录失败'
   })
   if (!token || !user) throw new Error('网关登录响应不完整，请稍后重试')
-  await window.coast.auth.setToken(token)
+  await window.coza.auth.setToken(token)
   setRequestToken(token, expiresAt)
   return { user, expiresAt }
 }

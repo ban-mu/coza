@@ -17,6 +17,7 @@ export function registerAppProtocol(): void {
 
   protocol.handle(SCHEME, async (request) => {
     const url = new URL(request.url)
+    console.log(request.url, '12-request请求')
     if (url.host !== HOST) return new Response(null, { status: 404 })
 
     if (url.pathname.startsWith(GATEWAY_PREFIX + '/')) {
@@ -30,6 +31,7 @@ export function registerAppProtocol(): void {
         if (value !== null) headers.set(name, value)
       }
       try {
+        console.log(gateway, path, url.search, 'gateway + path + url.search')
         return await net.fetch(gateway + path + url.search, {
           method: request.method,
           headers,

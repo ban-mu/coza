@@ -104,8 +104,8 @@ async function readWorkspaceFile(
   relPath: string,
   range?: { startLine?: number; endLine?: number }
 ): Promise<WorkspaceFileContent> {
-  console.log(relPath, 'relPath')
   const root = getSettings().workspaceRoot
+  console.log(relPath, root, 'relPath')
   if (!root) throw new Error('尚未选择主工作区，请先选择主工作区')
   const requested = String(relPath ?? '').trim().replace(/^[\\/]+/, '')
   if (!requested) throw new Error('请提供文件路径')
@@ -127,6 +127,7 @@ async function readWorkspaceFile(
   if (stat.size === 0) {
     return { path: rel.split('\\').join('/'), name, size: 0, content: '', language: 'text', truncated: false }
   }
+  console.log(realTarget, 'realTarget')
 
   const length = Math.min(stat.size, MAX_WORKSPACE_FILE_BYTES)
   const buffer = Buffer.alloc(length)
@@ -151,7 +152,7 @@ async function readWorkspaceFile(
     content = lines.slice(start - 1, end).join('\n')
     truncated = truncated || end < lines.length
   }
-
+  console.log(content, 'content116666')
   return {
     path: rel.split('\\').join('/'),
     name,
@@ -396,6 +397,7 @@ async function previewWorkspaceWrite(
 
   const after = before.split(oldString).join(newString)
   const diff = buildUnifiedDiff(target.rel, before, after)
+  console.log(diff, 'diff.text')
   return {
     path: target.rel,
     diff: diff.text,

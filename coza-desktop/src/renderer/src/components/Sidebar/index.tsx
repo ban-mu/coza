@@ -16,13 +16,13 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
   const removeSession = useAppStore((state) => state.removeSession)
   const pickWorkspace = useAppStore((state) => state.pickWorkspace)
   const user = authSession?.user
-  const displayName = user?.displayName || user?.username || 'Coast 用户'
+  const displayName = user?.displayName || user?.username || 'Coza 用户'
   const signOut = async (): Promise<void> => {
     const { resetAuth } = useAppStore.getState()
     resetAuth()
     try {
       setRequestToken('')
-      await window.coast.auth.setToken('')
+      await window.coza.auth.setToken('')
     } catch (error) {
       useAppStore.setState({ authNotice: error instanceof Error ? error.message : '无法清除已保存的登录凭据' })
     }

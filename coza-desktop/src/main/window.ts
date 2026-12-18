@@ -15,7 +15,7 @@ export function createMainWindow(): BrowserWindow {
     show: false,
     frame: false,
     backgroundColor: '#faf9f7',
-    title: 'Coast Desktop',
+    title: 'Coza Desktop',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,

@@ -29,15 +29,15 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
   const fileInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    void window.coast.app.info().then(setInfo)
-    void window.coast.memory.get().then(setMemory)
+    void window.coza.app.info().then(setInfo)
+    void window.coza.memory.get().then(setMemory)
     void listRagDocs().then(setRagDocs).catch(() => setRagMessage('暂时无法加载知识库'))
   }, [])
 
   if (!settings) return null
 
   const saveMemoryText = async (): Promise<void> => {
-    await window.coast.memory.save(memory)
+    await window.coza.memory.save(memory)
     setMemorySaved(true)
     message.success('长期记忆已保存')
   }
@@ -203,7 +203,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
 
         <div className={styles.footer}>
           <span>
-            {info ? `Coast Desktop ${info.version} · Electron ${info.electron}` : 'Coast Desktop'}
+            {info ? `Coza Desktop ${info.version} · Electron ${info.electron}` : 'Coza Desktop'}
           </span>
           <span>{info?.userData}</span>
         </div>

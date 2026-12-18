@@ -30,9 +30,9 @@ export function HomePage() {
     const { getState, setState } = useAppStore
     const revision = getState().sessionRevision
     void Promise.all([
-      window.coast.settings.get(),
-      window.coast.sessions.list(),
-      window.coast.workspace.recent()
+      window.coza.settings.get(),
+      window.coza.sessions.list(),
+      window.coza.workspace.recent()
     ]).then(async ([settings, sessions, recent]) => {
       if (getState().authSession !== authSession) return
       setState({ settings, sessions, recent })
@@ -61,7 +61,7 @@ export function HomePage() {
         <Sidebar onOpenSettings={() => setSettingsOpen(true)} />
         <main className={styles.main}>
           <div className={styles.topbar}>
-            <span className={styles.assistantTitle}>Coast 助手</span>
+            <span className={styles.assistantTitle}>Coza 助手</span>
 
             <div className={styles.topRight}>
               <button className={styles.workspaceChip} onClick={() => void pickWorkspace()}>

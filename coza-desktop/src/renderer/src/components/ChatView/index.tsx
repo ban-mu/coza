@@ -50,7 +50,7 @@ const MessageRow = memo(function MessageRow({ message }: { message: ChatMessage 
     <div className={styles.assistantRow}>
       <div className={styles.roleLine}>
         <Icon name="spark" size={13} />
-        Coast
+        Coza
         {message.status === 'aborted' && <span>已停止</span>}
         {message.status === 'error' && <span>未完成</span>}
       </div>
@@ -130,7 +130,7 @@ export function ChatView() {
             <div className={styles.assistantRow}>
               <div className={styles.roleLine}>
                 <Icon name="spark" size={13} />
-                Coast
+                Coza
                 <span className={styles.liveBar} role="status">
                   <span className={styles.liveDot} />
                   <span>{STAGE_LABELS[run.stage]}</span>

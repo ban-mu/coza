@@ -42,7 +42,7 @@ export function gatewayAuthorization() {
 export function invalidateGatewayToken(authorization) {
   if (!gatewayToken || authorization !== 'Bearer ' + gatewayToken) return
   setRequestToken('')
-  void window.coast.auth.setToken('').catch(() => {})
+  void window.coza.auth.setToken('').catch(() => {})
   for (const listener of unauthorizedListeners) {
     listener({ message: '登录已过期，请重新登录。' })
   }

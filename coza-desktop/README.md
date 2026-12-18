@@ -1,6 +1,6 @@
 # Coza Desktop
 
-Coza Desktop（应用窗口名 Coast Desktop）是面向团队研发协作的 AI 桌面工作台。可以在同一个窗口里浏览本地项目、引用源码、询问团队知识库，也可以发起普通 AI 对话。当前工程重点是 AI 前端体验：把到达节奏不固定的模型输出，转换成可停止、可重试、可滚动回看的回复。
+Coza Desktop（应用窗口名 Coza Desktop）是面向团队研发协作的 AI 桌面工作台。可以在同一个窗口里浏览本地项目、引用源码、询问团队知识库，也可以发起普通 AI 对话。当前工程重点是 AI 前端体验：把到达节奏不固定的模型输出，转换成可停止、可重试、可滚动回看的回复。
 
 目录、关键文件职责和源码阅读顺序见 [功能模块](功能模块.md)。
 
@@ -27,7 +27,7 @@ npm ci
 npm run dev
 ```
 
-Electron 窗口会打开。使用网关初始化的体验账号登录，即 `SEED_USERNAME` 和 `SEED_PASSWORD` 对应的账号。Vite 开发页面由 Electron 加载，桌面功能依赖 preload 提供的 `window.coast`。
+Electron 窗口会打开。使用网关初始化的体验账号登录，即 `SEED_USERNAME` 和 `SEED_PASSWORD` 对应的账号。Vite 开发页面由 Electron 加载，桌面功能依赖 preload 提供的 `window.coza`。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -75,7 +75,7 @@ npm run dev
 | [src/main/ipc.ts](src/main/ipc.ts) | 工作区与桌面 IPC、准备本地对话上下文并保存本轮消息 |
 | [src/renderer/src/api](src/renderer/src/api) | Axios 请求封装、登录、知识库 API，以及网关助手 SSE |
 | [src/renderer/src/store/runAssistant.ts](src/renderer/src/store/runAssistant.ts) | 生成生命周期、取消、超时、重试和增量合并 |
-| [src/preload/index.ts](src/preload/index.ts) | 向 React 暴露的 `window.coast` 接口 |
+| [src/preload/index.ts](src/preload/index.ts) | 向 React 暴露的 `window.coza` 接口 |
 | [src/renderer/src/components](src/renderer/src/components) | 输入框、对话、富文本、文件预览和设置 |
 | [src/renderer/src/lib](src/renderer/src/lib) | 平滑输出和流式 Markdown 解析 |
 | Electron `userData/data/` | 本地会话 `sessions/`、设置 `settings.json`、长期记忆 `memory.md`、工作区记录和网关登录凭据 |

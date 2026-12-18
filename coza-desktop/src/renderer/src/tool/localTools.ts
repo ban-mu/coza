@@ -3,7 +3,7 @@
  *
  * 服务端只在系统提示里「声明」这些工具（见 coza-server agent_runtime.CLIENT_TOOLS），
  * 真正读取用户磁盘的动作全部发生在桌面端主进程，
- * 渲染层只负责把服务端下发的 tool_request 翻译成 window.coast 调用。
+ * 渲染层只负责把服务端下发的 tool_request 翻译成 window.coza 调用。
  */
 
 import type { WorkspaceWritePreview, WorkspaceWriteRequest } from '@shared/types'
@@ -78,7 +78,7 @@ function describeWrite(preview: WorkspaceWritePreview): string {
 export async function runLocalTool(name: string, args: Record<string, unknown>): Promise<string> {
   switch (name as LocalToolName) {
     case 'list_workspace_dir': {
-      const text = await window.coast.workspace.list(
+      const text = await window.coza.workspace.list(
         pickString(args, 'path'),
         pickNumber(args, 'depth', 2)
       )
@@ -87,7 +87,7 @@ export async function runLocalTool(name: string, args: Record<string, unknown>):
     case 'read_workspace_file': {
       const path = pickString(args, 'path')
       if (!path) throw new Error('path 不能为空')
-      const file = await window.coast.workspace.readFile(path, {
+      const file = await window.coza.workspace.readFile(path, {
         startLine: pickNumber(args, 'start_line', 1),
         endLine: pickNumber(args, 'end_line', 400)
       })
@@ -100,7 +100,7 @@ export async function runLocalTool(name: string, args: Record<string, unknown>):
     case 'search_workspace': {
       const query = pickString(args, 'query')
       if (!query.trim()) throw new Error('query 不能为空')
-      const text = await window.coast.workspace.search(
+      const text = await window.coza.workspace.search(
         query,
         pickString(args, 'path'),
         pickNumber(args, 'max_results', 20)
@@ -110,14 +110,14 @@ export async function runLocalTool(name: string, args: Record<string, unknown>):
     case 'run_shell_command': {
       const command = pickString(args, 'command')
       if (!command.trim()) throw new Error('command 不能为空')
-      const text = await window.coast.workspace.shell(command, pickString(args, 'cwd'))
+      const text = await window.coza.workspace.shell(command, pickString(args, 'cwd'))
       return text.slice(0, MAX_RESULT_CHARS)
     }
     case 'replace_in_file':
     case 'write_workspace_file': {
       const request = toWriteRequest(name, args)
       if (!request) throw new Error(`不支持的工具：${name}`)
-      return describeWrite(await window.coast.workspace.applyWrite(request))
+      return describeWrite(await window.coza.workspace.applyWrite(request))
     }
     default:
       throw new Error(`不支持的工具：${name}`)

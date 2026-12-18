@@ -1,12 +1,12 @@
 {
-  "name": "coast-desktop",
+  "name": "coza-desktop",
   "version": "0.1.0",
-  "description": "Coast Desktop - 企业 AI 桌面端 (MVP)",
+  "description": "Coza Desktop - 企业 AI 桌面端 (MVP)",
   "main": "./out/main/index.js",
-  "author": "Coast",
+  "author": "Coza",
   "private": true,
   "scripts": {
-    "dev": "electron-vite dev",
+    "dev": "electron-vite dev --watch",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",

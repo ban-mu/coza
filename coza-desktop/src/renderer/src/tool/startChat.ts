@@ -219,7 +219,7 @@ export async function startChat(input: { text: string } | { retry: true }): Prom
     let files = attachments
     const command = parseReadCommand(question)
     if (command) {
-      const file = await window.coast.workspace.readFile(command.path)
+      const file = await window.coza.workspace.readFile(command.path)
       if (get().run?.id !== id) return
       if (!files.some((item) => item.path === file.path)) {
         if (files.length >= 5) throw new Error('单轮最多引用 5 个文件')
@@ -228,7 +228,7 @@ export async function startChat(input: { text: string } | { retry: true }): Prom
       question = command.rest || `请解释文件 ${file.name} 的主要内容、结构和关键逻辑。`
     }
     if (!session) {
-      session = await window.coast.sessions.create()
+      session = await window.coza.sessions.create()
       if (get().run?.id !== id) return
       if (sessionRevision === get().sessionRevision) set({ activeSession: session })
       set({ run: { ...run, sessionId: session.id } })
@@ -240,7 +240,7 @@ export async function startChat(input: { text: string } | { retry: true }): Prom
           files
         }
       : { retry: true, sessionId: session.id }
-    const prepared = await window.coast.chat.prepare(payload)
+    const prepared = await window.coza.chat.prepare(payload)
     if (get().run?.id !== id) return
     if ('text' in input && get().attachments === attachments) {
       set({ attachments: [] })
@@ -250,7 +250,7 @@ export async function startChat(input: { text: string } | { retry: true }): Prom
     let completed: Session | null
     let persistenceError: string | undefined
     try {
-      completed = await window.coast.chat.complete(result)
+      completed = await window.coza.chat.complete(result)
     } catch {
       const reply: ChatMessage = {
         id: crypto.randomUUID(),

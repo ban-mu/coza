@@ -157,14 +157,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   refreshSessions: async () => {
-    const sessions = await window.coast.sessions.list()
+    const sessions = await window.coza.sessions.list()
     if (get().authStatus === 'authenticated') set({ sessions })
   },
 
   newSession: async () => {
     const request = get().sessionRevision + 1
     set({ sessionRevision: request })
-    const session = await window.coast.sessions.create()
+    const session = await window.coza.sessions.create()
     if (request === get().sessionRevision && get().authStatus === 'authenticated') {
       set({ activeSession: session, notice: null, attachments: [], preview: null })
     }
@@ -175,7 +175,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (get().activeSession?.id === id) return
     const request = get().sessionRevision + 1
     set({ sessionRevision: request })
-    const session = await window.coast.sessions.get(id)
+    const session = await window.coza.sessions.get(id)
     if (session && request === get().sessionRevision && get().authStatus === 'authenticated') {
       set({ activeSession: session, notice: null, attachments: [], preview: null })
       void syncSessionHistory(id, session, request)
@@ -185,7 +185,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   removeSession: async (id) => {
     const run = get().run
     if (run?.sessionId === id) run.controller.abort()
-    const sessions = await window.coast.sessions.remove(id)
+    const sessions = await window.coza.sessions.remove(id)
     // 本地删成功后同步删除服务端会话；服务端不可用时不影响本地操作
     void deleteAgentSession(id).catch(() => {})
     if (get().authStatus !== 'authenticated') return
@@ -200,7 +200,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   patchSettings: async (patch) => {
-    const settings = await window.coast.settings.save(patch)
+    const settings = await window.coza.settings.save(patch)
     set({ settings })
     const active = get().activeSession
     if (active && patch.workspaceRoot !== undefined) {
@@ -209,10 +209,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   pickWorkspace: async () => {
-    const picked = await window.coast.workspace.pick()
+    const picked = await window.coza.workspace.pick()
     if (!picked) return
-    const recent = await window.coast.workspace.recent()
-    const settings = await window.coast.settings.get()
+    const recent = await window.coza.workspace.recent()
+    const settings = await window.coza.settings.get()
     const active = get().activeSession
     set({
       recent,

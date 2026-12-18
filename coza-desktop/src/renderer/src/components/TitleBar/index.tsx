@@ -24,27 +24,27 @@ export function TitleBar({ simplified = false }: TitleBarProps) {
         )}
       </div>
 
-      {!simplified && <div className={styles.title}>Coast Desktop</div>}
+      {!simplified && <div className={styles.title}>Coza Desktop</div>}
 
       <div className={styles.right}>
         <button
           className={styles.winBtn}
           title="最小化"
-          onClick={() => void window.coast.window.minimize()}
+          onClick={() => void window.coza.window.minimize()}
         >
           <Icon name="minus" />
         </button>
         <button
           className={styles.winBtn}
           title="最大化"
-          onClick={() => void window.coast.window.toggleMaximize()}
+          onClick={() => void window.coza.window.toggleMaximize()}
         >
           <Icon name="square" size={13} />
         </button>
         <button
           className={`${styles.winBtn} ${styles.close}`}
           title="关闭"
-          onClick={() => void window.coast.window.close()}
+          onClick={() => void window.coza.window.close()}
         >
           <Icon name="close" />
         </button>

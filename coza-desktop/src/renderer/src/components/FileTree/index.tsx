@@ -20,7 +20,7 @@ function TreeNode({ node, depth, onPreview }: {
     if (next && !children) {
       setLoading(true)
       try {
-        setChildren(await window.coast.workspace.tree(node.path))
+        setChildren(await window.coza.workspace.tree(node.path))
       } catch {
         setChildren([])
       } finally {
@@ -83,7 +83,8 @@ export function FileTree({ root }: { root: string | null }) {
         state.preview === preview
     }
     try {
-      const file = await window.coast.workspace.readFile(path)
+      const file = await window.coza.workspace.readFile(path)
+      console.log(file, 'file22')
       if (isCurrent()) setState({ preview: file })
     } catch (error) {
       if (isCurrent()) {
@@ -97,9 +98,10 @@ export function FileTree({ root }: { root: string | null }) {
     setNodes([])
     setError('')
     if (!root) return
-    window.coast.workspace
+    window.coza.workspace
       .tree('')
       .then((list) => {
+        console.log(list, 'treerList')
         if (alive) setNodes(list)
       })
       .catch((err) => {
