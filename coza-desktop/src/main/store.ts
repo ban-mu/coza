@@ -108,7 +108,8 @@ export function listSessions(): SessionMeta[] {
       title: session.title,
       createdAt: session.createdAt,
       updatedAt: session.updatedAt,
-      messageCount: session.messages?.length ?? 0
+      messageCount: session.messages?.length ?? 0,
+      workspaceRoot: session.workspaceRoot ?? null
     })
   }
   return metas.sort((a, b) => b.updatedAt - a.updatedAt)
@@ -123,14 +124,17 @@ export function saveSession(session: Session): void {
   writeJsonAtomic(sessionFile(session.id), session)
 }
 
-export function createSession(settings: AppSettings): Session {
+export function createSession(
+  settings: AppSettings,
+  workspaceRoot: string | null = settings.workspaceRoot
+): Session {
   const now = Date.now()
   const session: Session = {
     id: randomUUID(),
     title: '新会话',
     createdAt: now,
     updatedAt: now,
-    workspaceRoot: settings.workspaceRoot,
+    workspaceRoot,
     messages: []
   }
   saveSession(session)
@@ -155,10 +159,28 @@ export function getRecentWorkspaces(): RecentWorkspace[] {
 }
 
 export function addRecentWorkspace(root: string): RecentWorkspace[] {
-  const name = root.split(/[\\/]/).filter(Boolean).pop() ?? root
+  const existing = getRecentWorkspaces().find((item) => item.root === root)
+  const name = existing?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root
   const list = getRecentWorkspaces().filter((item) => item.root !== root)
   list.unshift({ root, name, openedAt: Date.now() })
   const trimmed = list.slice(0, 8)
   writeJsonAtomic(recentFile(), trimmed)
   return trimmed
+}
+
+/** 重命名项目（只改展示名，不动目录） */
+export function renameRecentWorkspace(root: string, name: string): RecentWorkspace[] {
+  const trimmed = name.trim()
+  const list = getRecentWorkspaces().map((item) =>
+    item.root === root ? { ...item, name: trimmed || item.name } : item
+  )
+  writeJsonAtomic(recentFile(), list)
+  return list
+}
+
+/** 从项目列表移除（会话由调用方一并删除） */
+export function removeRecentWorkspace(root: string): RecentWorkspace[] {
+  const list = getRecentWorkspaces().filter((item) => item.root !== root)
+  writeJsonAtomic(recentFile(), list)
+  return list
 }

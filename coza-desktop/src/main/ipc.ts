@@ -25,6 +25,8 @@ import {
   getSession,
   getSettings,
   listSessions,
+  removeRecentWorkspace,
+  renameRecentWorkspace,
   saveMemory,
   saveSession,
   saveSettings
@@ -105,7 +107,6 @@ async function readWorkspaceFile(
   range?: { startLine?: number; endLine?: number }
 ): Promise<WorkspaceFileContent> {
   const root = getSettings().workspaceRoot
-  console.log(relPath, root, 'relPath')
   if (!root) throw new Error('尚未选择主工作区，请先选择主工作区')
   const requested = String(relPath ?? '').trim().replace(/^[\\/]+/, '')
   if (!requested) throw new Error('请提供文件路径')
@@ -127,7 +128,7 @@ async function readWorkspaceFile(
   if (stat.size === 0) {
     return { path: rel.split('\\').join('/'), name, size: 0, content: '', language: 'text', truncated: false }
   }
-  console.log(realTarget, 'realTarget')
+  console.log(range, 'range')
 
   const length = Math.min(stat.size, MAX_WORKSPACE_FILE_BYTES)
   const buffer = Buffer.alloc(length)
@@ -152,7 +153,7 @@ async function readWorkspaceFile(
     content = lines.slice(start - 1, end).join('\n')
     truncated = truncated || end < lines.length
   }
-  console.log(content, 'content116666')
+  console.log(content, 'content6989')
   return {
     path: rel.split('\\').join('/'),
     name,
@@ -495,6 +496,12 @@ export function registerIpc(): void {
     return { root, name }
   })
   ipcMain.handle(IPC.workspaceRecent, () => getRecentWorkspaces())
+  ipcMain.handle(IPC.workspaceRename, (_event, root: string, name: string) =>
+    renameRecentWorkspace(String(root ?? ''), String(name ?? ''))
+  )
+  ipcMain.handle(IPC.workspaceRemove, (_event, root: string) =>
+    removeRecentWorkspace(String(root ?? ''))
+  )
 
   /* ===== 工作区文件树（惰性列目录） ===== */
   ipcMain.handle(IPC.workspaceTree, async (_event, relPath: string): Promise<FileNode[]> => {
@@ -580,7 +587,9 @@ export function registerIpc(): void {
 
   /* ===== 会话 ===== */
   ipcMain.handle(IPC.sessionsList, () => listSessions())
-  ipcMain.handle(IPC.sessionCreate, () => createSession(getSettings()))
+  ipcMain.handle(IPC.sessionCreate, (_event, workspaceRoot?: string) =>
+    createSession(getSettings(), workspaceRoot ?? undefined)
+  )
   ipcMain.handle(IPC.sessionGet, (_event, id: string) => getSession(id))
   ipcMain.handle(IPC.sessionDelete, (_event, id: string) => {
     deleteSession(id)

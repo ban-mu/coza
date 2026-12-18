@@ -47,6 +47,8 @@ const api: CozaApi = {
   workspace: {
     pick: () => ipcRenderer.invoke(IPC.workspacePick),
     recent: () => ipcRenderer.invoke(IPC.workspaceRecent),
+    rename: (root, name) => ipcRenderer.invoke(IPC.workspaceRename, root, name),
+    remove: (root) => ipcRenderer.invoke(IPC.workspaceRemove, root),
     tree: (relPath) => ipcRenderer.invoke(IPC.workspaceTree, relPath),
     readFile: (relPath, range) => ipcRenderer.invoke(IPC.workspaceRead, relPath, range),
     list: (relPath, depth) => ipcRenderer.invoke(IPC.workspaceList, relPath, depth),
@@ -65,7 +67,7 @@ const api: CozaApi = {
   /* ===== 会话 ===== */
   sessions: {
     list: () => ipcRenderer.invoke(IPC.sessionsList),
-    create: () => ipcRenderer.invoke(IPC.sessionCreate),
+    create: (workspaceRoot?: string) => ipcRenderer.invoke(IPC.sessionCreate, workspaceRoot),
     get: (id) => ipcRenderer.invoke(IPC.sessionGet, id),
     remove: (id) => ipcRenderer.invoke(IPC.sessionDelete, id)
   },

@@ -12,7 +12,7 @@ export function Composer({ variant = 'chat' }: { variant?: 'hero' | 'chat' }) {
   const useKnowledgeBase = useAppStore((state) => state.settings?.useKnowledgeBase ?? true)
   const localTools = useAppStore((state) => state.settings?.localTools ?? false)
   const attachments = useAppStore((state) => state.attachments)
-  const pickWorkspace = useAppStore((state) => state.pickWorkspace)
+  const createProject = useAppStore((state) => state.createProject)
   const patchSettings = useAppStore((state) => state.patchSettings)
   const workspaceName = workspaceRoot?.split(/[\\/]/).filter(Boolean).pop()
   const tooLong = text.length > ASSISTANT_INPUT_LIMIT
@@ -111,9 +111,9 @@ export function Composer({ variant = 'chat' }: { variant?: 'hero' | 'chat' }) {
       </div>
       {variant === 'hero' && (
         <div className={styles.meta}>
-          <button className={styles.metaBtn} onClick={() => void pickWorkspace()}>
+          <button className={styles.metaBtn} onClick={() => void createProject()}>
             <Icon name="folder" size={13} />
-            <span className={styles.metaText}>{workspaceName ?? '选择主工作区'}</span>
+            <span className={styles.metaText}>{workspaceName ?? '选择项目'}</span>
           </button>
         </div>
       )}

@@ -37,6 +37,8 @@ export interface SessionMeta {
   createdAt: number
   updatedAt: number
   messageCount: number
+  /** 会话所属项目（工作区根目录），用于侧栏按项目分组 */
+  workspaceRoot: string | null
 }
 
 export interface GatewayUser {

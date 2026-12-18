@@ -100,16 +100,115 @@
   padding: 0 2px;
 }
 
-.projectList {
-  flex: 0 1 auto;
-  max-height: 148px;
+.project {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-bottom: 4px;
 }
 
-.fileList {
-  flex: 0 1 auto;
-  max-height: 200px;
-  overflow-y: auto;
-  display: block;
+.projectHead {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding: 0 4px 0 8px;
+  border-radius: @radius-sm;
+
+  &:hover {
+    background: @bg-hover;
+  }
+}
+
+.projectMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  color: @text-secondary;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+
+  &:hover {
+    color: @text-primary;
+  }
+}
+
+.chevronOpen,
+.chevronClosed {
+  flex: 0 0 auto;
+  color: @text-tertiary;
+  transition: transform 0.12s ease;
+}
+
+.chevronClosed {
+  transform: rotate(-90deg);
+}
+
+.projectName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  &.projectActive {
+    color: @text-primary;
+    font-weight: 600;
+  }
+}
+
+.projectActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+
+  .projectHead:hover & {
+    opacity: 1;
+  }
+}
+
+.projectAdd,
+.projectMore {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: @radius-xs;
+  color: @text-tertiary;
+
+  &:hover {
+    background: @bg-active;
+    color: @text-primary;
+  }
+}
+
+.renameInput {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  margin: 0 4px 0 6px;
+  padding: 0 6px;
+  border: 1px solid @brand;
+  border-radius: @radius-xs;
+  background: @bg-surface;
+  color: @text-primary;
+  font-size: 13px;
+  outline: none;
+}
+
+.sessionItem {
+  padding-left: 50px;
+  font-size: 12.5px;
+}
+
+.project .empty {
+  padding-left: 50px;
 }
 
 .item {

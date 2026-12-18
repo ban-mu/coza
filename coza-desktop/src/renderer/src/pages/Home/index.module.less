@@ -12,11 +12,40 @@
 }
 
 .main {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: 360px;
   display: flex;
   flex-direction: column;
   background: @bg-app;
+}
+
+.files {
+  flex: 0 0 208px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid @border;
+  background: @bg-sidebar;
+  overflow: hidden;
+}
+
+.filesHead {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 35px;
+  padding: 0 12px;
+  border-bottom: 1px solid @border;
+  color: @text-secondary;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.filesName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .topbar {
@@ -24,41 +53,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 32px 0;
-}
-
-.topRight {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: @text-tertiary;
-  max-width: 42%;
-}
-
-.workspaceChip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 13px;
-  border: 1px solid @border;
-  background: @bg-surface;
-  color: @text-secondary;
-  max-width: 100%;
-  overflow: hidden;
-
-  &:hover {
-    border-color: @border-strong;
-    color: @text-primary;
-  }
-}
-
-.chipText {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  padding: 10px 24px 0;
 }
 
 .loading {

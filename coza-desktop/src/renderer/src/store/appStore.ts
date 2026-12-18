@@ -41,17 +41,27 @@ interface AppState {
   draft: string
   /** 本轮引用的工作区文件（只存元信息） */
   attachments: FileAttachment[]
-  /** 代码预览面板 */
-  preview: WorkspaceFileContent | null
+  /** 代码栏已打开的文件（tab），跟随当前项目 */
+  tabs: WorkspaceFileContent[]
+  /** 代码栏当前激活的文件路径 */
+  activePath: string | null
   notice: { type: 'error' | 'info'; text: string } | null
 
   resetAuth: (message?: string) => void
   refreshSessions: () => Promise<void>
-  newSession: () => Promise<void>
+  newSession: (workspaceRoot?: string) => Promise<void>
+  /** 新建项目：选择工作区目录，并在该项目下开第一个对话 */
+  createProject: () => Promise<void>
+  /** 重命名项目（只改展示名，不动磁盘目录） */
+  renameProject: (root: string, name: string) => Promise<void>
+  /** 移除项目：删除其下所有对话，并从项目列表移除 */
+  removeProject: (root: string) => Promise<void>
   openSession: (id: string) => Promise<void>
   removeSession: (id: string) => Promise<void>
   patchSettings: (patch: Partial<AppSettings>) => Promise<void>
-  pickWorkspace: () => Promise<void>
+  openFile: (path: string) => Promise<void>
+  closeFile: (path: string) => void
+  setActiveFile: (path: string) => void
 }
 
 const initialState = {
@@ -66,7 +76,8 @@ const initialState = {
   run: null as ActiveRun | null,
   draft: '',
   attachments: [] as FileAttachment[],
-  preview: null as WorkspaceFileContent | null,
+  tabs: [] as WorkspaceFileContent[],
+  activePath: null as string | null,
   notice: null as AppState['notice']
 }
 
@@ -161,14 +172,76 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (get().authStatus === 'authenticated') set({ sessions })
   },
 
-  newSession: async () => {
+  newSession: async (workspaceRoot) => {
     const request = get().sessionRevision + 1
     set({ sessionRevision: request })
-    const session = await window.coza.sessions.create()
+    const session = await window.coza.sessions.create(workspaceRoot)
     if (request === get().sessionRevision && get().authStatus === 'authenticated') {
-      set({ activeSession: session, notice: null, attachments: [], preview: null })
+      const sameProject = get().activeSession?.workspaceRoot === session.workspaceRoot
+      // 主进程的文件类接口读的是 settings.workspaceRoot，切项目时要同步过去
+      const settings =
+        session.workspaceRoot && session.workspaceRoot !== get().settings?.workspaceRoot
+          ? await window.coza.settings.save({ workspaceRoot: session.workspaceRoot })
+          : get().settings
+      set({
+        activeSession: session,
+        settings,
+        notice: null,
+        attachments: [],
+        ...(sameProject ? {} : { tabs: [], activePath: null })
+      })
     }
     await get().refreshSessions()
+  },
+
+  createProject: async () => {
+    const picked = await window.coza.workspace.pick()
+    if (!picked) return
+    const request = get().sessionRevision + 1
+    set({ sessionRevision: request })
+    const [session, recent, settings] = await Promise.all([
+      window.coza.sessions.create(picked.root),
+      window.coza.workspace.recent(),
+      window.coza.settings.save({ workspaceRoot: picked.root })
+    ])
+    if (request !== get().sessionRevision || get().authStatus !== 'authenticated') return
+    set({
+      activeSession: session,
+      settings,
+      recent,
+      notice: null,
+      attachments: [],
+      tabs: [],
+      activePath: null
+    })
+    await get().refreshSessions()
+  },
+
+  renameProject: async (root, name) => {
+    const recent = await window.coza.workspace.rename(root, name)
+    set({ recent })
+  },
+
+  removeProject: async (root) => {
+    const targets = get().sessions.filter((session) => session.workspaceRoot === root)
+    const activeRemoved = Boolean(get().activeSession && get().activeSession?.workspaceRoot === root)
+    const run = get().run
+    if (run?.sessionId && targets.some((session) => session.id === run.sessionId)) {
+      run.controller.abort()
+      set({ run: null })
+    }
+    let sessions = get().sessions
+    for (const session of targets) {
+      sessions = await window.coza.sessions.remove(session.id)
+      void deleteAgentSession(session.id).catch(() => {})
+    }
+    const recent = await window.coza.workspace.remove(root)
+    set({
+      sessions,
+      recent,
+      ...(activeRemoved ? { activeSession: null, tabs: [], activePath: null, attachments: [] } : {})
+    })
+    if (activeRemoved && sessions.length) await get().openSession(sessions[0].id)
   },
 
   openSession: async (id) => {
@@ -177,7 +250,18 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ sessionRevision: request })
     const session = await window.coza.sessions.get(id)
     if (session && request === get().sessionRevision && get().authStatus === 'authenticated') {
-      set({ activeSession: session, notice: null, attachments: [], preview: null })
+      const sameProject = get().activeSession?.workspaceRoot === session.workspaceRoot
+      const settings =
+        session.workspaceRoot && session.workspaceRoot !== get().settings?.workspaceRoot
+          ? await window.coza.settings.save({ workspaceRoot: session.workspaceRoot })
+          : get().settings
+      set({
+        activeSession: session,
+        settings,
+        notice: null,
+        attachments: [],
+        ...(sameProject ? {} : { tabs: [], activePath: null })
+      })
       void syncSessionHistory(id, session, request)
     }
   },
@@ -185,6 +269,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   removeSession: async (id) => {
     const run = get().run
     if (run?.sessionId === id) run.controller.abort()
+    const removedRoot = get().sessions.find((session) => session.id === id)?.workspaceRoot ?? undefined
     const sessions = await window.coza.sessions.remove(id)
     // 本地删成功后同步删除服务端会话；服务端不可用时不影响本地操作
     void deleteAgentSession(id).catch(() => {})
@@ -194,8 +279,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       run: state.run?.sessionId === id ? null : state.run
     }))
     if (get().activeSession?.id === id) {
-      if (sessions.length) await get().openSession(sessions[0].id)
-      else await get().newSession()
+      if (sessions.length) {
+        const next = sessions.find((item) => item.workspaceRoot === removedRoot) ?? sessions[0]
+        await get().openSession(next.id)
+      } else {
+        // 允许删空：没有会话时回到空状态，不再自动补一个
+        set({ activeSession: null, tabs: [], activePath: null, attachments: [] })
+      }
     }
   },
 
@@ -208,16 +298,32 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  pickWorkspace: async () => {
-    const picked = await window.coza.workspace.pick()
-    if (!picked) return
-    const recent = await window.coza.workspace.recent()
-    const settings = await window.coza.settings.get()
-    const active = get().activeSession
-    set({
-      recent,
-      settings,
-      activeSession: active ? { ...active, workspaceRoot: picked.root } : active
+  openFile: async (path) => {
+    if (get().tabs.some((tab) => tab.path === path)) {
+      set({ activePath: path })
+      return
+    }
+    try {
+      const file = await window.coza.workspace.readFile(path)
+      set((state) => ({
+        tabs: state.tabs.some((tab) => tab.path === file.path) ? state.tabs : [...state.tabs, file],
+        activePath: file.path
+      }))
+    } catch (error) {
+      set({ notice: { type: 'error', text: error instanceof Error ? error.message : '读取文件失败' } })
+    }
+  },
+
+  closeFile: (path) => {
+    set((state) => {
+      const index = state.tabs.findIndex((tab) => tab.path === path)
+      if (index < 0) return state
+      const tabs = state.tabs.filter((tab) => tab.path !== path)
+      const activePath =
+        state.activePath === path ? tabs[Math.min(index, tabs.length - 1)]?.path ?? null : state.activePath
+      return { tabs, activePath }
     })
-  }
+  },
+
+  setActiveFile: (path) => set({ activePath: path })
 }))

@@ -6,21 +6,23 @@ import { Icon } from '@/components/Icon'
 import { Sidebar } from '@/components/Sidebar'
 import { TitleBar } from '@/components/TitleBar'
 import { SettingsPanel } from '@/components/SettingsPanel'
-import { FilePreview } from '@/components/FilePreview'
-import { useHashRoute } from '@/router/useHashRoute'
+import { CodePanel } from '@/components/CodePanel'
+import { FileTree } from '@/components/FileTree'
 import { useAppStore } from '@/store/appStore'
 import styles from './index.module.less'
 
-/** 默认路由页（/）：聊天主壳——侧栏 + 顶栏 + 会话视图/空状态 + 设置/预览/通知。 */
+/**
+ * 默认路由页（/）：四栏布局。
+ * 侧边栏（项目/对话） | 对话区 | 代码栏（有打开的 tab 才出现） | 文件目录栏（有项目时出现）
+ */
 export function HomePage() {
   const [loadedSession, setLoadedSession] = useState<AuthSession | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const authSession = useAppStore((state) => state.authSession)
   const activeSession = useAppStore((state) => state.activeSession)
+  const tabs = useAppStore((state) => state.tabs)
   const running = useAppStore((state) => Boolean(state.run && (!state.run.sessionId || state.run.sessionId === state.activeSession?.id)))
   const notice = useAppStore((state) => state.notice)
-  const pickWorkspace = useAppStore((state) => state.pickWorkspace)
-  const { navigate } = useHashRoute()
 
   useEffect(() => {
     if (!authSession) {
@@ -62,13 +64,6 @@ export function HomePage() {
         <main className={styles.main}>
           <div className={styles.topbar}>
             <span className={styles.assistantTitle}>Coza 助手</span>
-
-            <div className={styles.topRight}>
-              <button className={styles.workspaceChip} onClick={() => void pickWorkspace()}>
-                <Icon name="folder" size={13} />
-                <span className={styles.chipText}>{workspaceName ?? '选择主工作区'}</span>
-              </button>
-            </div>
           </div>
 
           {loadedSession !== authSession ? (
@@ -79,10 +74,21 @@ export function HomePage() {
             <Home />
           )}
         </main>
+
+        {tabs.length > 0 && <CodePanel />}
+
+        {workspaceRoot && (
+          <aside className={styles.files}>
+            <div className={styles.filesHead} title={workspaceRoot}>
+              <Icon name="folder" size={13} />
+              <span className={styles.filesName}>{workspaceName ?? '文件'}</span>
+            </div>
+            <FileTree root={workspaceRoot} />
+          </aside>
+        )}
       </div>
 
       {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} />}
-      <FilePreview />
 
       {notice && (
         <div className={`${styles.toast} ${notice.type === 'error' ? styles.error : ''}`}>

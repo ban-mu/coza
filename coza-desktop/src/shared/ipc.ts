@@ -29,6 +29,8 @@ export const IPC = {
   /* ===== 工作区 ===== */
   workspacePick: 'workspace:pick',          // 弹出系统目录选择框
   workspaceRecent: 'workspace:recent',      // 最近打开的工作区列表
+  workspaceRename: 'workspace:rename',      // 重命名项目（仅展示名）
+  workspaceRemove: 'workspace:remove',      // 从项目列表移除
   workspaceTree: 'workspace:tree',          // 按相对路径列出目录（文件树惰性加载）
   workspaceRead: 'workspace:read',          // 读取工作区内的文本文件（预览 / 引用）
   workspaceList: 'workspace:list',          // 递归列目录，供模型 list_workspace_dir 工具

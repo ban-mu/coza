@@ -72,6 +72,10 @@ export interface CozaApi {
   workspace: {
     pick(): Promise<{ root: string; name: string } | null> // null 表示用户取消
     recent(): Promise<RecentWorkspaceInfo[]>
+    /** 重命名项目（只改展示名，不动磁盘目录） */
+    rename(root: string, name: string): Promise<RecentWorkspaceInfo[]>
+    /** 从项目列表移除（会话由调用方删除） */
+    remove(root: string): Promise<RecentWorkspaceInfo[]>
     /** 列出某目录的直接子项（相对路径，'' 表示根目录），供文件树惰性展开 */
     tree(relPath: string): Promise<FileNode[]>
     /** 读取工作区内文本文件；可选行区间（1 起始、含端点），用于模型按需读取 */
@@ -102,7 +106,7 @@ export interface CozaApi {
   /** 会话 CRUD */
   sessions: {
     list(): Promise<SessionMeta[]>
-    create(): Promise<Session>
+    create(workspaceRoot?: string): Promise<Session>
     get(id: string): Promise<Session | null>
     remove(id: string): Promise<SessionMeta[]> // 返回删除后的列表
   }
